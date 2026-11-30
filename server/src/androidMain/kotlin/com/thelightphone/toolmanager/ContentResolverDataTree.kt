@@ -139,18 +139,7 @@ class ContentResolverDataTree(
 
         // path doesn't exist
         if (cursor == null) {
-            val parentPath = filePath.parent ?: Paths.get(".")
-            val parentCursor = try {
-                contentResolver.query(pathToUri(parentPath), arrayOf(COLUMN_IS_DIRECTORY), null, null, null)
-            } catch (_: Exception) {
-                null
-            }
-            return if (parentCursor != null) {
-                parentCursor.close()
-                WriteCheck.Safe
-            } else {
-                WriteCheck.InvalidPath
-            }
+            return if (nearestExistingAncestorIsDirectory(filePath)) WriteCheck.Safe else WriteCheck.InvalidPath
         }
 
         return cursor.use {
@@ -178,6 +167,27 @@ class ContentResolverDataTree(
                     )
                 }
             }
+        }
+    }
+
+    // Missing intermediate directories are fine (e.g. a folder upload) since LightFileProvider
+    // creates them when a file is opened for writing, but the nearest ancestor that does exist
+    // must be a directory.
+    private fun nearestExistingAncestorIsDirectory(filePath: Path): Boolean {
+        var ancestor: Path? = filePath.parent
+        while (true) {
+            val current = ancestor ?: Paths.get(".")
+            val cursor = try {
+                contentResolver.query(pathToUri(current), arrayOf(COLUMN_IS_DIRECTORY), null, null, null)
+            } catch (_: Exception) {
+                return false
+            }
+            if (cursor != null) {
+                // An empty cursor shouldn't happen, but the path exists, so treat it as before
+                return cursor.use { !it.moveToFirst() || it.getInt(0) == 1 }
+            }
+            if (ancestor == null) return false
+            ancestor = ancestor.parent
         }
     }
 

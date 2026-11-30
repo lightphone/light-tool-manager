@@ -24,9 +24,16 @@ actual fun replaceBrowserState(path: String?) {}
 actual fun onBrowserBack(handler: (path: String?) -> Unit) {}
 actual fun triggerFilePicker(
     multiple: Boolean,
-    onFilesSelected: (files: List<Pair<String, ByteArray>>) -> Unit,
+    directory: Boolean,
+    onFilesSelected: (files: List<PickedFile>) -> Unit,
     onCancelled: () -> Unit
 ) {}
+actual fun registerFileDropHandler(
+    isEnabled: () -> Boolean,
+    onDragActive: (Boolean) -> Unit,
+    onFilesDropped: (files: List<PickedFile>) -> Unit,
+): () -> Unit = {}
+
 actual fun getApiKey(): String? = null
 
 actual fun getReturnUrl(): String? = null

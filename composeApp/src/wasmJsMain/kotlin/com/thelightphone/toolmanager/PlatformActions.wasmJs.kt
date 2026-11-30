@@ -43,10 +43,20 @@ actual fun consumeResumeJobParams(): Pair<String, String>? {
 
 actual fun triggerFilePicker(
     multiple: Boolean,
-    onFilesSelected: (files: List<Pair<String, ByteArray>>) -> Unit,
+    directory: Boolean,
+    onFilesSelected: (files: List<PickedFile>) -> Unit,
     onCancelled: () -> Unit
 ) {
     // TODO: implement for wasmJs if needed
+}
+
+actual fun registerFileDropHandler(
+    isEnabled: () -> Boolean,
+    onDragActive: (Boolean) -> Unit,
+    onFilesDropped: (files: List<PickedFile>) -> Unit,
+): () -> Unit {
+    // TODO: implement for wasmJs if needed
+    return {}
 }
 
 actual suspend fun platformUploadOctetStream(

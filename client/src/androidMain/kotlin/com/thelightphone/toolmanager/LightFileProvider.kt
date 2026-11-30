@@ -143,6 +143,10 @@ class LightFileProvider : ContentProvider() {
             return ParcelFileDescriptor.open(file, pfdMode)
         }
 
+        // Writes may target a not-yet-existing subdirectory. resolveFile
+        // has already confirmed the file is inside root(), so its parent is too.
+        file.parentFile?.mkdirs()
+
         // if file was opened for write, notify when closed
         return ParcelFileDescriptor.open(file, pfdMode, Handler(Looper.getMainLooper())) { error ->
             if (error == null) notifyChanged()

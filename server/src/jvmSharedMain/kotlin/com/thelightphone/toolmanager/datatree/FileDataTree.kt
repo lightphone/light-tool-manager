@@ -48,7 +48,8 @@ open class FileDataTree(
         fun failure() = Result.failure<Path>(NoSuchElementException("Path not found: $path"))
         val resolved = try {
             root.toPath().resolve(path).toRealPath()
-        } catch (_: java.nio.file.NoSuchFileException) {
+        } catch (_: java.nio.file.FileSystemException) {
+            // NoSuchFileException, or e.g. "Not a directory" when an ancestor is a file
             return failure()
         }
         if (!resolved.startsWith(root.toPath().toRealPath())) {
@@ -194,15 +195,25 @@ open class FileDataTree(
         if (!normalized.startsWith(writeRootPath)) {
             return WriteCheck.InvalidPath
         }
-        val parent = normalized.parent ?: return WriteCheck.InvalidPath
-        // The parent is a valid write target if it exists in writeRoot already, or if it
-        // exists virtually via one of the other source roots (openWrite will create it).
-        val parentExists = Files.isDirectory(parent) || readRoots.any { root ->
-            resolveAndValidate(writeRootPath.relativize(parent), root).getOrNull()
-                ?.isDirectory() == true
-        }
-        if (!parentExists) {
+        if (normalized == writeRootPath) {
             return WriteCheck.InvalidPath
+        }
+        // Missing intermediate directories are fine (e.g. a folder upload) since openWrite
+        // creates them, but the nearest ancestor that does exist must be a directory.
+        var ancestor = normalized.parent ?: return WriteCheck.InvalidPath
+        while (true) {
+            val relative = writeRootPath.relativize(ancestor)
+            // A directory exists here if it's in writeRoot already, or virtually via one of the
+            // other source roots (openWrite will create it in writeRoot).
+            val isDirectory = Files.isDirectory(ancestor) || readRoots.any { root ->
+                resolveAndValidate(relative, root).getOrNull()?.isDirectory() == true
+            }
+            if (isDirectory) break
+            val existsAsFile = Files.exists(ancestor) || findInReadRoots(relative).isSuccess
+            if (existsAsFile || ancestor == writeRootPath) {
+                return WriteCheck.InvalidPath
+            }
+            ancestor = ancestor.parent ?: return WriteCheck.InvalidPath
         }
         findInReadRoots(filePath).getOrNull()?.let { (resolved, root) ->
             return if (resolved.isDirectory()) {

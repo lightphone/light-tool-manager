@@ -46,7 +46,7 @@ fun UploadScreen(
     var isUploading by remember { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
 
-    fun onUpload(files: List<Pair<String, ByteArray>>) {
+    fun onUpload(files: List<PickedFile>) {
         coroutineScope.launch {
             uploadFiles(
                 files,
@@ -65,7 +65,9 @@ fun UploadScreen(
         )
     }
 
-    UploadScreen(spec, isUploading, ::onClickUpload)
+    FileDropTarget(enabled = !isUploading, onFilesDropped = ::onUpload) {
+        UploadScreen(spec, isUploading, ::onClickUpload)
+    }
 }
 
 @Preview(device = Devices.DESKTOP)

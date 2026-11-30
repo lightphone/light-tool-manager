@@ -29,11 +29,27 @@ expect fun replaceBrowserState(path: String?)
 
 expect fun onBrowserBack(handler: (path: String?) -> Unit)
 
+class PickedFile(
+    val relativePath: String,
+    val read: suspend () -> ByteArray,
+) {
+    val name: String get() = relativePath.substringAfterLast('/')
+}
+
 expect fun triggerFilePicker(
     multiple: Boolean = true,
-    onFilesSelected: (files: List<Pair<String, ByteArray>>) -> Unit,
+    // picks a single directory (recursively, files only - empty subdirectories are not included)
+    directory: Boolean = false,
+    onFilesSelected: (files: List<PickedFile>) -> Unit,
     onCancelled: () -> Unit = {}
 )
+
+// While registered, files and folders dropped anywhere on the page are handed to onFilesDropped
+expect fun registerFileDropHandler(
+    isEnabled: () -> Boolean,
+    onDragActive: (Boolean) -> Unit,
+    onFilesDropped: (files: List<PickedFile>) -> Unit,
+): () -> Unit
 
 expect fun getApiKey(): String?
 

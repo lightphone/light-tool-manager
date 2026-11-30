@@ -102,6 +102,19 @@ class DataTreeTest {
     }
 
     @Test
+    fun `directories are sorted by name regardless of the requested sort`() = runBlocking {
+        listOf("b", "A", "c").forEach { File(tempDir, it).mkdir() }
+        listOf("y.txt", "x.txt", "z.txt").forEach { File(tempDir, it).writeText("data") }
+
+        val titles = createProvider().getDirectoryForPath(
+            Path.of("."),
+            PageRequest(sortBy = SortBy.NAME, sortOrder = SortOrder.DESC)
+        ).getOrThrow().data.map { it.title }
+
+        assertEquals(listOf("A", "b", "c", "z.txt", "y.txt", "x.txt"), titles)
+    }
+
+    @Test
     fun `pagination works`() = runBlocking {
         repeat(5) { i -> File(tempDir, "file$i.txt").writeText("content $i") }
 
@@ -460,9 +473,44 @@ class DataTreeTest {
     }
 
     @Test
-    fun `checkWrite returns InvalidPath for missing parent`() = runBlocking {
-        val check = createProvider().checkWrite(Path.of("no/such/parent/file.txt"))
+    fun `checkWrite returns Safe when intermediate directories are missing`() = runBlocking {
+        File(tempDir, "existing").mkdir()
+        assertIs<WriteCheck.Safe>(createProvider().checkWrite(Path.of("no/such/parent/file.txt")))
+        assertIs<WriteCheck.Safe>(createProvider().checkWrite(Path.of("existing/new/file.txt")))
+        Unit
+    }
+
+    @Test
+    fun `checkWrite returns InvalidPath when an ancestor is a file`() = runBlocking {
+        File(tempDir, "afile.txt").writeText("data")
+        val check = createProvider().checkWrite(Path.of("afile.txt/sub/file.txt"))
         assertIs<WriteCheck.InvalidPath>(check)
+        Unit
+    }
+
+    @Test
+    fun `checkWrite returns InvalidPath for the root itself`() = runBlocking {
+        assertIs<WriteCheck.InvalidPath>(createProvider().checkWrite(Path.of(".")))
+        Unit
+    }
+
+    @Test
+    fun `writeBytes creates missing intermediate directories`() = runBlocking {
+        val result = createProvider().writeBytes(Path.of("folder/sub/file.txt")) { out ->
+            out.write("nested".toByteArray())
+        }
+        assertTrue(result.isSuccess)
+        assertEquals("nested", File(tempDir, "folder/sub/file.txt").readText())
+    }
+
+    @Test
+    fun `checkWrite returns InvalidPath when an ancestor is a file in another read root`() = runBlocking {
+        val rootA = File(tempDir, "a").apply { mkdir() }
+        val rootB = File(tempDir, "b").apply { mkdir() }
+        File(rootA, "afile").writeText("data")
+
+        val provider = createProvider(readRoots = listOf(rootA, rootB), writeRoot = rootB)
+        assertIs<WriteCheck.InvalidPath>(provider.checkWrite(Path.of("afile/sub/new.jpg")))
         Unit
     }
 
@@ -546,8 +594,9 @@ class DataTreeTest {
     }
 
     @Test
-    fun `writeBytes fails for missing parent directory`() = runBlocking {
-        val result = createProvider().writeBytes(Path.of("nonexistent/file.txt")) { out ->
+    fun `writeBytes fails when an ancestor is a file`() = runBlocking {
+        File(tempDir, "afile.txt").writeText("data")
+        val result = createProvider().writeBytes(Path.of("afile.txt/sub/file.txt")) { out ->
             out.write("data".toByteArray())
         }
         assertTrue(result.isFailure)

@@ -25,7 +25,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -75,6 +75,7 @@ import com.thelightphone.toolmanager.composeapp.generated.resources.ic_trash
 import com.thelightphone.toolmanager.composeapp.generated.resources.ic_text_file
 import com.thelightphone.toolmanager.composeapp.generated.resources.ic_audio_waveform
 import com.thelightphone.toolmanager.composeapp.generated.resources.ic_back_white
+import com.thelightphone.toolmanager.composeapp.generated.resources.ic_folder
 import com.thelightphone.toolmanager.composeapp.generated.resources.ic_video_camera
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
@@ -161,7 +162,9 @@ fun EntriesScreen(
             } else {
                 lastIndexSnapshot..index
             }
-            val selections = range.mapNotNull { allEntries.getOrNull(it)?.path }
+            val selections = range.mapNotNull { i ->
+                allEntries.getOrNull(i)?.takeIf { it.type != EntryType.Directory }?.path
+            }
             selectedPaths += selections
         } else {
             selectedPaths = if (selectedPaths.contains(path)) {
@@ -203,7 +206,11 @@ fun EntriesScreen(
 
     BackClickInterceptor { navigateBack() }
 
-    fun onUpload(files: List<Pair<String, ByteArray>>) {
+    if (currentPath != rootPath) {
+        TitleOverride(entriesTitle(spec.label, rootPath, currentPath))
+    }
+
+    fun onUpload(files: List<PickedFile>) {
         coroutineScope.launch {
             uploadFiles(
                 files,
@@ -215,41 +222,43 @@ fun EntriesScreen(
         }
     }
 
-    EntriesScreenContent(
-        remote = remote,
-        spec = spec,
-        sort = sort,
-        currentPath = currentPath,
-        entries = allEntries,
-        isLoading = isLoading,
-        isLoadingMore = isLoadingMore,
-        hasMorePages = hasMorePages,
-        selectedPaths = selectedPaths,
-        isReadOnly = isReadOnly,
-        isUploading = isUploading,
-        showDeleteConfirmation = showDeleteConfirmation,
-        onRetry = { loadEntries(it, 1) },
-        onLoadMore = { loadEntries(sort, currentPage + 1, append = true) },
-        onEntryClick = { entry, index, accumulate ->
-            if (entry.type == EntryType.Directory) {
-                // entry.path is already the full absolute path from the server, not relative
-                // to currentPath, so it can be used directly as the new location.
-                currentPath = entry.path
-            } else {
-                toggleSelection(entry.path, index, accumulate)
-            }
-        },
-        onClearSelection = { selectedPaths = emptySet() },
-        onDownloadSelected = ::downloadSelected,
-        performDelete = suspend {
-            deleteFiles(selectedPaths.toList(), remote) {
-                selectedPaths = emptySet()
-                loadEntries(sort, 1)
-            }
-            showDeleteConfirmation.value = false
-        },
-        onUpload = ::onUpload
-    )
+    FileDropTarget(enabled = !isReadOnly && !isUploading, onFilesDropped = ::onUpload) {
+        EntriesScreenContent(
+            remote = remote,
+            spec = spec,
+            sort = sort,
+            currentPath = currentPath,
+            entries = allEntries,
+            isLoading = isLoading,
+            isLoadingMore = isLoadingMore,
+            hasMorePages = hasMorePages,
+            selectedPaths = selectedPaths,
+            isReadOnly = isReadOnly,
+            isUploading = isUploading,
+            showDeleteConfirmation = showDeleteConfirmation,
+            onRetry = { loadEntries(it, 1) },
+            onLoadMore = { loadEntries(sort, currentPage + 1, append = true) },
+            onEntryClick = { entry, index, accumulate ->
+                if (entry.type == EntryType.Directory) {
+                    // entry.path is already the full absolute path from the server, not relative
+                    // to currentPath, so it can be used directly as the new location.
+                    currentPath = entry.path
+                } else {
+                    toggleSelection(entry.path, index, accumulate)
+                }
+            },
+            onClearSelection = { selectedPaths = emptySet() },
+            onDownloadSelected = ::downloadSelected,
+            performDelete = suspend {
+                deleteFiles(selectedPaths.toList(), remote) {
+                    selectedPaths = emptySet()
+                    loadEntries(sort, 1)
+                }
+                showDeleteConfirmation.value = false
+            },
+            onUpload = ::onUpload
+        )
+    }
 }
 
 @Composable
@@ -272,7 +281,7 @@ private fun EntriesScreenContent(
     onClearSelection: () -> Unit,
     onDownloadSelected: () -> Unit,
     performDelete: suspend () -> Unit,
-    onUpload: (files: List<Pair<String, ByteArray>>) -> Unit
+    onUpload: (files: List<PickedFile>) -> Unit
 ) {
     val gridState = rememberLazyGridState()
     val focusRequester = remember { FocusRequester() }
@@ -349,7 +358,21 @@ private fun EntriesScreenContent(
                                 isShiftPressed
                             )
                         },
-                        scrollingHeader = { SpecHeaderText(spec) }
+                        scrollingHeader = { SpecHeaderText(spec) },
+                        // The sort only applies to files - folders are always listed by name
+                        filesHeader = {
+                            Icon(
+                                painter = painterResource(Res.drawable.ic_reverse_order_white),
+                                contentDescription = "Reverse Sort Order",
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clickable {
+                                        val newOrder =
+                                            if (sort.sortOrder == SortOrder.ASC) SortOrder.DESC else SortOrder.ASC
+                                        onRetry(sort.copy(sortOrder = newOrder))
+                                    }
+                            )
+                        }
                     ) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -359,20 +382,10 @@ private fun EntriesScreenContent(
                                 .background(MaterialTheme.colorScheme.background)
                         ) {
                             val optionsSelected = selectedPaths.isNotEmpty()
-                            Row(modifier = Modifier.fillMaxWidth()) {
-                                Row(Modifier.weight(1f)) {
-                                    Icon(
-                                        painter = painterResource(Res.drawable.ic_reverse_order_white),
-                                        contentDescription = "Reverse Sort Order",
-                                        modifier = Modifier
-                                            .size(36.dp)
-                                            .clickable {
-                                                val newOrder =
-                                                    if (sort.sortOrder == SortOrder.ASC) SortOrder.DESC else SortOrder.ASC
-                                                onRetry(sort.copy(sortOrder = newOrder))
-                                            }
-                                    )
-                                }
+                            Row(
+                                horizontalArrangement = Arrangement.Center,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
                                 Row(
                                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                                     verticalAlignment = Alignment.CenterVertically
@@ -396,13 +409,14 @@ private fun EntriesScreenContent(
                                     )
                                     if (!isReadOnly) {
                                         TextButton(
-                                            text = "upload",
+                                            text = "upload file",
+                                            onClick = { triggerFilePicker(onFilesSelected = onUpload) },
+                                            enabled = !isUploading
+                                        )
+                                        TextButton(
+                                            text = "upload folder",
                                             onClick = {
-                                                triggerFilePicker(onFilesSelected = { files ->
-                                                    onUpload(
-                                                        files
-                                                    )
-                                                })
+                                                triggerFilePicker(directory = true, onFilesSelected = onUpload)
                                             },
                                             enabled = !isUploading
                                         )
@@ -472,8 +486,16 @@ private fun batchedMessage(names: List<String>, verb: String): String {
     return "$lead $verb"
 }
 
+// The page label followed by the subdirectories below rootPath, e.g. "Photos / Trips / 2024".
+// Past maxDepth levels, only the deepest maxDepth are shown: "Photos / ... / b / c / d".
+internal fun entriesTitle(label: String, rootPath: String, currentPath: String, maxDepth: Int = 3): String {
+    val segments = currentPath.removePrefix(rootPath).split('/').filter { it.isNotEmpty() }
+    val shown = if (segments.size > maxDepth) listOf("...") + segments.takeLast(maxDepth) else segments
+    return (listOf(label) + shown).joinToString(" / ")
+}
+
 suspend fun uploadFiles(
-    files: List<Pair<String, ByteArray>>,
+    files: List<PickedFile>,
     currentPath: String,
     remote: Remote,
     onAlert: (ToolManagerAlert) -> Unit = ::pushGlobalAlert,
@@ -496,12 +518,13 @@ suspend fun uploadFiles(
 
         // upload sequentially for now - not sure parallel uploads are going to improve throughput
         // on light devices, worth testing though
-        for ((fileName, bytes) in files) {
+        for (file in files) {
+            val fileName = file.name
             runCatching {
                 val status = remote.uploadOctetStream(
                     currentPath,
-                    fileName,
-                    bytes,
+                    file.relativePath,
+                    file.read(),
                     5.minutes.inWholeMilliseconds,
                 )
                 if (status.isSuccess()) {
@@ -575,10 +598,17 @@ fun EntryList(
     selectedPaths: Set<String>,
     onEntryClick: (Entry, Int) -> Unit,
     scrollingHeader: @Composable () -> Unit,
+    // shown above the files section, e.g. sort controls
+    filesHeader: @Composable () -> Unit = {},
     header: @Composable () -> Unit
 ) {
     val gridItemSize = 180.dp
     val gridSpacing = 8.dp
+    // Indices are positions in `entries`, which is what onEntryClick (and shift-click range
+    // selection) expects. The server always lists directories first.
+    val (folders, files) = remember(entries) {
+        entries.withIndex().partition { it.value.type == EntryType.Directory }
+    }
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         LazyVerticalGrid(
             columns = GridCells.Adaptive(minSize = gridItemSize),
@@ -591,13 +621,28 @@ fun EntryList(
                 scrollingHeader()
             }
             stickyHeader { header() }
-            itemsIndexed(entries) { idx, item ->
-                EntryListItem(
-                    remote = remote,
-                    entry = item,
-                    isSelected = selectedPaths.contains(item.path),
-                    onClick = { onEntryClick(item, idx) }
-                )
+            if (folders.isNotEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Text("folders:", fontSize = 18.sp, modifier = Modifier.padding(bottom = 8.dp))
+                }
+                items(folders) { (idx, item) ->
+                    FolderListItem(entry = item, onClick = { onEntryClick(item, idx) })
+                }
+            }
+            if (files.isNotEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Box(Modifier.padding(top = if (folders.isNotEmpty()) 32.dp else 0.dp, bottom = 8.dp)) {
+                        filesHeader()
+                    }
+                }
+                items(files) { (idx, item) ->
+                    EntryListItem(
+                        remote = remote,
+                        entry = item,
+                        isSelected = selectedPaths.contains(item.path),
+                        onClick = { onEntryClick(item, idx) }
+                    )
+                }
             }
 
             if (isLoadingMore) {
@@ -709,6 +754,34 @@ fun ImageListItem(remote: Remote, entry: Entry) {
 }
 
 @Composable
+fun FolderListItem(entry: Entry, onClick: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(56.dp)
+            .background(MaterialTheme.colorScheme.primary)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp)
+    ) {
+        Icon(
+            painter = painterResource(Res.drawable.ic_folder),
+            contentDescription = "Folder icon",
+            tint = MaterialTheme.colorScheme.background,
+            modifier = Modifier.size(28.dp)
+        )
+        Spacer(Modifier.width(16.dp))
+        Text(
+            entry.title,
+            fontSize = 14.sp,
+            color = MaterialTheme.colorScheme.background,
+            maxLines = 1,
+            overflow = TextOverflow.MiddleEllipsis
+        )
+    }
+}
+
+@Composable
 fun EntryListItem(
     remote: Remote,
     entry: Entry,
@@ -722,7 +795,7 @@ fun EntryListItem(
         onClick(entry)
     }) {
         when (entry.type) {
-            EntryType.Directory -> { /* Directories not supported currently */
+            EntryType.Directory -> { /* Directories are rendered by FolderListItem instead */
             }
 
             EntryType.Image -> ImageListItem(remote, entry)
@@ -757,6 +830,14 @@ private val previewEntries = listOf(
         meta = mapOf(MetaKeys.DURATION to "12:34")
     ),
 )
+
+private val previewFolders = listOf(
+    "Archive",
+    "Drafts",
+    "Family",
+    "Trips",
+    "A folder with a really long name that will not fit on its tile",
+).map { Entry(EntryType.Directory, it, "photos/$it", 0L, 0L) }
 
 // Intercepts AsyncImage's thumbnail loads while a @Preview is rendering (LocalInspectionMode)
 // so the preview canvas shows solid placeholders instead of hitting the (nonexistent) server.
@@ -809,6 +890,47 @@ fun EntriesScreenContentPreview() {
                     delay(2.seconds)
                     showDeleteConfirmation.value = false
                 },
+                onUpload = {}
+            )
+        }
+    }
+}
+
+@Preview(device = Devices.DESKTOP)
+@Composable
+fun EntriesScreenContentWithFoldersPreview() {
+    var sort by remember { mutableStateOf(Sort()) }
+    // Mirrors the server: folders first by name, then files in the requested order
+    val entries by derivedStateOf {
+        val files = if (sort.sortOrder == SortOrder.ASC) {
+            previewEntries.sortedBy { it.title }
+        } else {
+            previewEntries.sortedByDescending { it.title }
+        }
+        previewFolders.sortedBy { it.title.lowercase() } + files
+    }
+    val spec = FileBrowserSpec("Files", "files", "Sample text options.")
+    WithPreviewThumbnails {
+        AppTheme {
+            EntriesScreenContent(
+                remote = PreviewRemote,
+                spec = spec,
+                currentPath = spec.path,
+                entries = entries,
+                sort = sort,
+                isLoading = false,
+                isLoadingMore = false,
+                hasMorePages = false,
+                selectedPaths = emptySet(),
+                isReadOnly = false,
+                isUploading = false,
+                showDeleteConfirmation = remember { mutableStateOf(false) },
+                onRetry = { sort = it },
+                onLoadMore = {},
+                onEntryClick = { _, _, _ -> },
+                onClearSelection = {},
+                onDownloadSelected = {},
+                performDelete = {},
                 onUpload = {}
             )
         }
