@@ -2,6 +2,10 @@ package com.thelightphone.toolmanager
 
 import kotlinx.serialization.Serializable
 
+// Treat dotfiles as hidden: left out of directory listings unless a DataTree opts in,
+// and skipped when uploading a folder.
+fun isHiddenFileName(name: String): Boolean = name.startsWith(".")
+
 @Serializable
 enum class EntryType{
     Directory, GenericFile, Audio, Image, Video, Text

@@ -86,7 +86,7 @@ class HttpRemote(private val client: HttpClient, private val apiKey: String?) : 
     }
 
     override suspend fun treeAt(path: String): Result<List<DataViewSpec>> {
-        return resultCatching { client.get("${getBaseUrl()}/api/tree/$path").body<List<DataViewSpec>>() }
+        return resultCatching { client.get("${getBaseUrl()}/api/tree/${path.encodePathSegments()}").body<List<DataViewSpec>>() }
     }
 
     override suspend fun filesAt(
@@ -96,7 +96,7 @@ class HttpRemote(private val client: HttpClient, private val apiKey: String?) : 
         sortBy: SortBy,
         sortOrder: SortOrder
     ): Result<PaginatedResponse<Entry>> = resultCatching {
-        client.get("${getBaseUrl()}/api/files/$path") {
+        client.get("${getBaseUrl()}/api/files/${path.encodePathSegments()}") {
             parameter("page", page)
             parameter("size", size)
             parameter("sortBy", sortBy)
@@ -105,7 +105,7 @@ class HttpRemote(private val client: HttpClient, private val apiKey: String?) : 
     }
 
     override suspend fun metaAt(path: String): Result<DirectoryMeta> = resultCatching {
-        client.get("${getBaseUrl()}/api/meta/$path").body()
+        client.get("${getBaseUrl()}/api/meta/${path.encodePathSegments()}").body()
     }
 
     override suspend fun requestDownloadToken(paths: List<String>): Result<DownloadTokenResponse> = resultCatching {
@@ -118,7 +118,7 @@ class HttpRemote(private val client: HttpClient, private val apiKey: String?) : 
     }
 
     override suspend fun startJob(path: String, params: Map<String, String>): Result<JobStartResponse> = resultCatching {
-        val response = client.post("${getBaseUrl()}/api/job/$path") {
+        val response = client.post("${getBaseUrl()}/api/job/${path.encodePathSegments()}") {
             contentType(ContentType.Application.Json)
             setBody(JobStartRequest(params))
         }
@@ -127,7 +127,7 @@ class HttpRemote(private val client: HttpClient, private val apiKey: String?) : 
     }
 
     override suspend fun jobStatus(path: String, jobId: String): Result<JobStatusResponse> = resultCatching {
-        val response = client.get("${getBaseUrl()}/api/job/$path") {
+        val response = client.get("${getBaseUrl()}/api/job/${path.encodePathSegments()}") {
             parameter("jobId", jobId)
         }
         check(response.status.isSuccess()) { "Job status check failed: ${response.status}" }
@@ -135,11 +135,11 @@ class HttpRemote(private val client: HttpClient, private val apiKey: String?) : 
     }
 
     override suspend fun notifyUpload(path: String): Result<Unit> = resultCatching {
-        client.post("${getBaseUrl()}/api/notify/$path")
+        client.post("${getBaseUrl()}/api/notify/${path.encodePathSegments()}")
     }
 
     override suspend fun deleteFile(path: String): Result<Boolean> = resultCatching {
-        client.delete("${getBaseUrl()}/api/files/$path").status.isSuccess()
+        client.delete("${getBaseUrl()}/api/files/${path.encodePathSegments()}").status.isSuccess()
     }
 
     override suspend fun uploadBytes(url: String, bytes: ByteArray, timeoutMillis: Long): HttpStatusCode {
@@ -168,14 +168,17 @@ class HttpRemote(private val client: HttpClient, private val apiKey: String?) : 
         timeoutMillis: Long
     ): HttpStatusCode = platformUploadOctetStream(
         this,
-        "${getBaseUrl()}/api/upload/$path/${fileName.encodeURLPathPart()}",
+        // Dot segments are dropped since the URL parser would otherwise resolve them.
+        "${getBaseUrl()}/api/upload/${path.encodePathSegments()}/" + fileName.split('/')
+            .filter { it.isNotEmpty() && it != "." && it != ".." }
+            .joinToString("/") { it.encodeURLPathPart() },
         bytes,
         timeoutMillis
     )
 
     override fun thumbnailFetcherForEntry(entry: Entry, context: PlatformContext): ImageRequest =
         ImageRequest.Builder(context)
-            .data("${getBaseUrl()}/api/thumbnail/${entry.path}?type=${entry.type}")
+            .data("${getBaseUrl()}/api/thumbnail/${entry.path.encodePathSegments()}?type=${entry.type}")
             .build()
 }
 
@@ -235,3 +238,6 @@ object PreviewRemote : Remote {
     override fun thumbnailFetcherForEntry(entry: Entry, context: PlatformContext): ImageRequest =
         ImageRequest.Builder(context).build()
 }
+
+// Server paths are raw, possibly with spaces!
+internal fun String.encodePathSegments(): String = split('/').joinToString("/") { it.encodeURLPathPart() }

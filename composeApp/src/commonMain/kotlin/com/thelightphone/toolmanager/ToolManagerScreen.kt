@@ -26,6 +26,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.tooling.preview.Devices
 import androidx.compose.ui.tooling.preview.Preview
@@ -75,11 +79,15 @@ fun ToolManagerScreen(
                 }
                 val effectiveTitle = TitleOverrideRegistry.current ?: title
                 if (effectiveTitle != null) {
-                    Text(
+                    StartEllipsizedText(
                         effectiveTitle,
-                        textDecoration = TextDecoration.Underline,
-                        fontSize = 24.sp,
-                        modifier = Modifier.align(Alignment.Center)
+                        style = LocalTextStyle.current.merge(
+                            TextStyle(fontSize = 24.sp, textDecoration = TextDecoration.Underline)
+                        ),
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            // Clears the back button, on both sides to stay centered.
+                            .padding(horizontal = 64.dp)
                     )
                 }
             }
@@ -116,6 +124,38 @@ object InterceptorRegistry {
     }
 
     fun dispatch() = listeners.values.toList().map { it() }.any { it }
+}
+
+// Single line of text that, if too wide, drops characters from its start behind a "...".
+// TextOverflow.StartEllipsis would normally do this, but the web renderer ignores it and
+// truncates the end instead.
+// TODO check status in Compose libs / file a bug / get rid of this?
+@Composable
+private fun StartEllipsizedText(text: String, style: TextStyle, modifier: Modifier = Modifier) {
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints(modifier) {
+        val maxWidth = constraints.maxWidth
+        val shown = remember(text, style, maxWidth) {
+            fun fits(candidate: String) =
+                measurer.measure(candidate, style, maxLines = 1, softWrap = false).size.width <= maxWidth
+
+            if (!constraints.hasBoundedWidth || fits(text)) {
+                text
+            } else {
+                // Smallest number of leading chars to drop so that "..." + the rest fits
+                var lo = 1
+                var hi = text.length
+                while (lo < hi) {
+                    val mid = (lo + hi) / 2
+                    if (fits("..." + text.substring(mid))) hi = mid else lo = mid + 1
+                }
+                // don't split a surrogate pair
+                if (lo < text.length && text[lo].isLowSurrogate()) lo++
+                "..." + text.substring(lo)
+            }
+        }
+        Text(shown, style = style, maxLines = 1, softWrap = false, textAlign = TextAlign.Center)
+    }
 }
 
 @Composable

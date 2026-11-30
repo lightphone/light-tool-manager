@@ -8,6 +8,7 @@ import com.thelightphone.toolmanager.PaginatedResponse
 import com.thelightphone.toolmanager.PaginationInfo
 import com.thelightphone.toolmanager.SortBy
 import com.thelightphone.toolmanager.SortOrder
+import com.thelightphone.toolmanager.isHiddenFileName
 import io.ktor.server.application.InvalidBodyException
 import java.io.InputStream
 import java.io.OutputStream
@@ -124,7 +125,7 @@ abstract class CachingDataTree(
         val cached = cache[cacheKey]?.takeUnless { it.isExpired }
         return cached?.let { Result.success(it) }
             ?: listEntries(path).map { entries ->
-                val filtered = entries.filter { showHiddenFiles || !it.title.startsWith(".") }
+                val filtered = entries.filter { showHiddenFiles || !isHiddenFileName(it.title) }
                 val grouped = filtered.groupBy { it.type == EntryType.Directory }
                 CachedEntries(
                     fileEntries = grouped[false] ?: emptyList(),
@@ -170,8 +171,9 @@ abstract class CachingDataTree(
         val allEntries: Result<List<Entry>> = if (pageRequest.flatten) {
             getFlattenedEntries(path, invalidateCache).map { it.sortedWith(comparator) }
         } else {
+            // Directories always come first, by name - the requested sort only applies to files
             getOrFetchEntries(path, invalidateCache).map { entries ->
-                entries.directoryEntries.sortedWith(comparator) +
+                entries.directoryEntries.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title }) +
                         entries.fileEntries.sortedWith(comparator)
             }
         }
