@@ -717,6 +717,23 @@ class DataTreeTest {
         assertEquals(0, after.pagination.totalItems)
     }
 
+    @Test
+    fun `deleting a directory invalidates cached descendants`() = runBlocking {
+        File(tempDir, "outer/inner").mkdirs()
+        File(tempDir, "outer/inner/a.txt").writeText("data")
+        val provider = createProvider()
+
+        // Prime cache for the nested directory
+        val before = provider.getDirectoryForPath(Path.of("outer/inner"), PageRequest()).getOrThrow()
+        assertEquals(1, before.pagination.totalItems)
+
+        provider.delete(Path.of("outer"))
+        File(tempDir, "outer/inner").mkdirs()
+
+        val after = provider.getDirectoryForPath(Path.of("outer/inner"), PageRequest()).getOrThrow()
+        assertEquals(0, after.pagination.totalItems)
+    }
+
     // -- rename tests --
 
     @Test
