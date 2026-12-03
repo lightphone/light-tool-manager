@@ -469,7 +469,7 @@ private fun EntriesScreenContent(
     }
 }
 
-private val AlertBatchWindow = 1.seconds
+private val AlertBatchWindow = 3.seconds
 
 private class AlertBatch(
     private val scope: CoroutineScope,
