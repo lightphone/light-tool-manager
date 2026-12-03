@@ -236,6 +236,8 @@ fun EntriesScreen(
             isReadOnly = isReadOnly,
             isUploading = isUploading,
             showDeleteConfirmation = showDeleteConfirmation,
+            // The spec's root folder itself can't be deleted, only folders below it
+            canDeleteFolder = currentPath != rootPath,
             onRetry = { loadEntries(it, 1) },
             onLoadMore = { loadEntries(sort, currentPage + 1, append = true) },
             onEntryClick = { entry, index, accumulate ->
@@ -250,11 +252,22 @@ fun EntriesScreen(
             onClearSelection = { selectedPaths = emptySet() },
             onDownloadSelected = ::downloadSelected,
             performDelete = suspend {
-                deleteFiles(selectedPaths.toList(), remote) {
-                    selectedPaths = emptySet()
-                    loadEntries(sort, 1)
+                if (selectedPaths.isNotEmpty()) {
+                    deleteFiles(selectedPaths.toList(), remote) {
+                        selectedPaths = emptySet()
+                        loadEntries(sort, 1)
+                    }
+                    showDeleteConfirmation.value = false
+                } else if (currentPath != rootPath) {
+                    // if there's nothing selected, delete the current directory (but not if at root)
+                    val folderPath = currentPath
+                    deleteFiles(listOf(folderPath), remote) { deleted ->
+                        showDeleteConfirmation.value = false
+                        if (folderPath in deleted) {
+                            currentPath = folderPath.substringBeforeLast("/")
+                        }
+                    }
                 }
-                showDeleteConfirmation.value = false
             },
             onUpload = ::onUpload
         )
@@ -274,6 +287,7 @@ private fun EntriesScreenContent(
     isReadOnly: Boolean,
     isUploading: Boolean,
     showDeleteConfirmation: MutableState<Boolean>,
+    canDeleteFolder: Boolean,
     sort: Sort,
     onRetry: (Sort) -> Unit,
     onLoadMore: () -> Unit,
@@ -325,7 +339,9 @@ private fun EntriesScreenContent(
                         }
 
                         event.type == KeyEventType.KeyDown && event.key == Key.Escape -> {
-                            onClearSelection()
+                            if (showDelete){
+                                showDeleteConfirmation.value = false
+                            } else onClearSelection()
                             true
                         }
 
@@ -382,6 +398,7 @@ private fun EntriesScreenContent(
                                 .background(MaterialTheme.colorScheme.background)
                         ) {
                             val optionsSelected = selectedPaths.isNotEmpty()
+                            val deleteEnabled = optionsSelected || canDeleteFolder
                             Row(
                                 horizontalArrangement = Arrangement.Center,
                                 modifier = Modifier.fillMaxWidth()
@@ -394,10 +411,10 @@ private fun EntriesScreenContent(
                                         Icon(
                                             painter = painterResource(Res.drawable.ic_trash),
                                             contentDescription = "Delete",
-                                            tint = if (optionsSelected) EnabledColor else DisabledColor,
+                                            tint = if (deleteEnabled) EnabledColor else DisabledColor,
                                             modifier = Modifier
                                                 .size(36.dp)
-                                                .clickable(enabled = optionsSelected) {
+                                                .clickable(enabled = deleteEnabled) {
                                                     showDeleteConfirmation.value = true
                                                 }
                                         )
@@ -432,13 +449,22 @@ private fun EntriesScreenContent(
         }
 
         if (showDelete) {
-            val numFiles = selectedPaths.size
-            ConfirmationScreen(
-                title = "Delete files",
-                "Are you sure you want to delete $numFiles file(s)?\n\n You cannot undo this.",
-                "delete files",
-                action = performDelete
-            )
+            if (selectedPaths.isNotEmpty()) {
+                ConfirmationScreen(
+                    title = "Delete files",
+                    "Are you sure you want to delete ${selectedPaths.size} file(s)?\n\n You cannot undo this.",
+                    "delete files",
+                    action = performDelete
+                )
+            } else {
+                val folderName = currentPath.substringAfterLast('/')
+                ConfirmationScreen(
+                    title = "Delete folder",
+                    "Are you sure you want to delete \"$folderName\" and everything in it?\n\n You cannot undo this.",
+                    "delete folder",
+                    action = performDelete
+                )
+            }
         }
     }
 }
@@ -557,9 +583,11 @@ suspend fun deleteFiles(
     paths: List<String>,
     remote: Remote,
     onAlert: (ToolManagerAlert) -> Unit = ::pushGlobalAlert,
-    onSuccess: () -> Unit,
+    // receives the paths that were actually deleted
+    onComplete: (List<String>) -> Unit,
 ) {
     if (paths.isEmpty()) return
+    val deletedPaths = mutableListOf<String>()
 
     coroutineScope {
         val successes = AlertBatch(this) { names, _ ->
@@ -573,6 +601,7 @@ suspend fun deleteFiles(
             val fileName = path.substringAfterLast('/')
             remote.deleteFile(path).onSuccess { deleted ->
                 if (deleted) {
+                    deletedPaths.add(path)
                     successes.add(fileName, 0)
                 } else {
                     failures.add(fileName, 0)
@@ -586,7 +615,7 @@ suspend fun deleteFiles(
         failures.flushNow()
     }
 
-    onSuccess()
+    onComplete(deletedPaths)
 }
 
 @Composable
@@ -881,6 +910,7 @@ fun EntriesScreenContentPreview() {
                 isReadOnly = false,
                 isUploading = false,
                 showDeleteConfirmation = showDeleteConfirmation,
+                canDeleteFolder = false,
                 onRetry = { sort = it },
                 onLoadMore = {},
                 onEntryClick = { _, _, _ -> },
@@ -925,6 +955,7 @@ fun EntriesScreenContentWithFoldersPreview() {
                 isReadOnly = false,
                 isUploading = false,
                 showDeleteConfirmation = remember { mutableStateOf(false) },
+                canDeleteFolder = false,
                 onRetry = { sort = it },
                 onLoadMore = {},
                 onEntryClick = { _, _, _ -> },
@@ -956,6 +987,7 @@ fun EntriesScreenContentLoadingPreview() {
                 isReadOnly = true,
                 isUploading = false,
                 showDeleteConfirmation = mutableStateOf(false),
+                canDeleteFolder = false,
                 onRetry = {},
                 onLoadMore = {},
                 onEntryClick = { _, _, _ -> },

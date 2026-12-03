@@ -238,9 +238,9 @@ abstract class CachingDataTree(
         return performDelete(filePath).also { result ->
             if (result.isSuccess) {
                 invalidateParentCache(filePath)
-                // Also invalidate the entry itself in case it was a cached directory
+                // Also invalidate the entry itself and any descendants
                 val cacheKey = normalizeCacheKey(filePath)
-                cache.remove(cacheKey)
+                cache.keys.removeIf { it == cacheKey || it.startsWith("$cacheKey/") }
             }
         }
     }
