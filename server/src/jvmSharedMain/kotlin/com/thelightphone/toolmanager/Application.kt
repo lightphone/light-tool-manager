@@ -65,6 +65,11 @@ fun Application.module(
     auth: ToolManagerAuth? = null,
 ) {
 
+    // Keep requests off of Netty's event loop, lots of file I/O
+    intercept(ApplicationCallPipeline.Setup) {
+        withContext(Dispatchers.IO) { proceed() }
+    }
+
     install(ContentNegotiation) {
         json()
     }
