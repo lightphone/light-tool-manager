@@ -192,6 +192,15 @@ fun Application.module(
             )
         }
 
+        // Spec for a deep link path that isn't pre-mapped
+        get("/api/fallback/{path...}") {
+            val path = call.parameters.getAll("path")?.joinToString("/").orEmpty()
+            rootDataProvider.getDeepLinkFallback(path).fold(
+                onSuccess = { call.respond<DataViewSpec>(HttpStatusCode.OK, it) },
+                onFailure = { call.respondError(it) }
+            )
+        }
+
         // returns DirectoryMeta
         get("/api/meta/{path...}") {
             val filePath = call.parameters.getAll("path")?.joinToString("/") ?: "."

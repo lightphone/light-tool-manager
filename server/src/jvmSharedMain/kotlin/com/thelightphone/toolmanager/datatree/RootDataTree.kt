@@ -25,6 +25,8 @@ import kotlin.time.Instant
 class RootDataTree(
     private val childrenCacheTtl: Duration = 5.minutes,
     private val timeNow: () -> Instant = { Clock.System.now() },
+    // used when browser is directed to a path that is not defined, allows server to provide dynamic UI
+    private val deepLinkFallback: (suspend (path: String) -> DataViewSpec?)? = null,
     val getRootView: suspend () -> BranchView,
 ) : LeafDataTree {
     private val refreshMutex = Mutex()
@@ -128,6 +130,10 @@ class RootDataTree(
                 .filter { showHidden || !it.isHidden }
                 .map { it.spec.withPathPrefix(prefix) }
         }
+    }
+
+    suspend fun getDeepLinkFallback(path: String): Result<DataViewSpec> = runCatching {
+        deepLinkFallback?.invoke(path) ?: throw NoSuchElementException("no fallback for: $path")
     }
 
     private suspend fun <T> withProvider(
