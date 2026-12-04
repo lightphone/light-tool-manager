@@ -35,8 +35,7 @@ data class FileBrowserSpec(
     override val label: String,
     override val path: String,
     override val headerText: String? = null,
-) :
-    LeafViewSpec() {
+) : LeafViewSpec() {
     override fun withPathPrefix(prefix: String) = FileBrowserSpec(label, joinPath(prefix, path), headerText)
 }
 
@@ -46,8 +45,7 @@ data class UploadSpec(
     override val path: String,
     override val headerText: String? = null,
     val buttonText: String
-) :
-    LeafViewSpec() {
+) : LeafViewSpec() {
     override fun withPathPrefix(prefix: String) = UploadSpec(label, joinPath(prefix, path), headerText, buttonText)
 }
 
@@ -58,8 +56,7 @@ data class DownloadSpec(
     val resourceSubPath: String, // the thing to get downloaded
     override val headerText: String? = null,
     val buttonText: String
-) :
-    LeafViewSpec() {
+) : LeafViewSpec() {
     override fun withPathPrefix(prefix: String) = DownloadSpec(label, joinPath(prefix, path), resourceSubPath, headerText, buttonText)
 
     val resourceFullPath get() = joinPath(path, resourceSubPath)
@@ -71,9 +68,17 @@ data class JobSpec(
     override val path: String,
     override val headerText: String? = null,
     val buttonText: String
-) :
-    LeafViewSpec() {
+) : LeafViewSpec() {
     override fun withPathPrefix(prefix: String) = JobSpec(label, joinPath(prefix, path), headerText, buttonText)
+}
+
+@Serializable
+data class TextSpec(
+    override val label: String,
+    override val path: String,
+    override val headerText: String? = null,
+) : LeafViewSpec() {
+    override fun withPathPrefix(prefix: String) = TextSpec(label, joinPath(prefix, path), headerText)
 }
 
 @Serializable

@@ -20,6 +20,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,7 +45,9 @@ import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -211,20 +214,6 @@ fun App() {
             pushBrowserState(previous?.path)
         }
 
-        LaunchedEffect(Unit) {
-            onBrowserBack { pathString ->
-                val target = pathString?.let { visitedSpecs[it] }
-                if (target != null) {
-                    currentSpec = target
-                    backStack = listOf<DataViewSpec?>(null) +
-                        pathChain(target.path).dropLast(1).mapNotNull { visitedSpecs[it] }
-                } else {
-                    currentSpec = null
-                    backStack = emptyList()
-                }
-            }
-        }
-
         // A LeafViewSpec's own fields (buttonText, headerText, etc) only exist as part of its
         // parent branch's children listing - there's no "get me the spec at this exact path"
         // endpoint - so resuming into one means re-fetching its parent's children and picking it
@@ -232,6 +221,51 @@ fun App() {
         suspend fun resolveSpec(path: String): DataViewSpec? {
             val parentPath = path.substringBeforeLast('/', missingDelimiterValue = "")
             return remote.treeAt(parentPath).getOrNull()?.firstOrNull { it.path == path }
+        }
+
+        // Specs for each ancestor of path (inclusive), or null if any fails to resolve.
+        suspend fun resolveChain(path: String): List<DataViewSpec>? =
+            pathChain(path).map { resolveSpec(it) ?: return null }
+
+        // Check the tree first, then the server's fallback. Null if neither has anything.
+        suspend fun resolveDeepLink(path: String): List<DataViewSpec>? =
+            resolveChain(path) ?: remote.fallbackView(path).getOrNull()?.let { listOf(it) }
+
+        fun showChain(chain: List<DataViewSpec>) {
+            visitedSpecs = visitedSpecs + chain.associateBy { it.path }
+            backStack = listOf<DataViewSpec?>(null) + chain.dropLast(1)
+            currentSpec = chain.last()
+        }
+
+        val scope = rememberCoroutineScope()
+        LaunchedEffect(Unit) {
+            // Back/forward, or the user editing the URL fragment on a loaded page.
+            var resolveJob: Job? = null
+            onBrowserBack { pathString ->
+                resolveJob?.cancel()
+                val target = pathString?.let { visitedSpecs[it] }
+                when {
+                    target != null -> {
+                        currentSpec = target
+                        backStack = listOf<DataViewSpec?>(null) +
+                            pathChain(target.path).dropLast(1).mapNotNull { visitedSpecs[it] }
+                    }
+
+                    // Never visited this session: resolve it like an initial deep link.
+                    pathString != null -> resolveJob = scope.launch {
+                        val chain = resolveDeepLink(pathString)
+                        if (chain != null) {
+                            // fallback spec may carry a different path than the one typed
+                            replaceBrowserState(chain.last().path)
+                            showChain(chain)
+                        } else {
+                            navigateToRoot(pushState = false)
+                        }
+                    }
+
+                    else -> navigateToRoot(pushState = false)
+                }
+            }
         }
 
         // A job-callback redirect takes priority over a deep link in the URL fragment.
@@ -247,14 +281,12 @@ fun App() {
                 return@LaunchedEffect
             }
 
-            // handle normal deep link
+            // handle normal deep link, return/stay at root if nothing resolves
             val initialPath = getInitialDeepLinkPath() ?: return@LaunchedEffect
-            val chain = pathChain(initialPath).map { resolveSpec(it) ?: return@LaunchedEffect }
+            val chain = resolveDeepLink(initialPath) ?: return@LaunchedEffect
             replaceBrowserState(null)
             chain.forEach { pushBrowserState(it.path) }
-            visitedSpecs = visitedSpecs + chain.associateBy { it.path }
-            backStack = listOf<DataViewSpec?>(null) + chain.dropLast(1)
-            currentSpec = chain.last()
+            showChain(chain)
             openedViaDeepLink = true
         }
 
@@ -370,6 +402,8 @@ fun App() {
                         resumeJobId = pendingResumeJob?.takeIf { it.first == spec.path }?.second,
                         onResumeConsumed = { pendingResumeJob = null },
                     )
+
+                    is TextSpec -> TextScreen(spec)
 
                     is CustomSpec -> { /*Do not render anything for custom specs */ }
                 }

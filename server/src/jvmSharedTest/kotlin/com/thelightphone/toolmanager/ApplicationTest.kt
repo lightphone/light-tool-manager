@@ -75,6 +75,45 @@ class ApplicationTest {
     }
 
     @Test
+    fun testDeepLinkFallback() = testApplication {
+        val rootProvider = RootDataTree(
+            deepLinkFallback = { path ->
+                if (path == "gone/away") TextSpec("Gone", path, "This page moved") else null
+            }
+        ) {
+            BranchView(RootViewSpec("root", ""), StaticBranchProvider(emptyList()))
+        }
+        rootProvider.refreshProviders()
+
+        application {
+            module(rootProvider, false, logger)
+        }
+
+        val hit = client.get("/api/fallback/gone/away")
+        assertEquals(HttpStatusCode.OK, hit.status)
+        assertEquals(
+            TextSpec("Gone", "gone/away", "This page moved"),
+            Json.decodeFromString<DataViewSpec>(hit.bodyAsText())
+        )
+
+        assertEquals(HttpStatusCode.NotFound, client.get("/api/fallback/nope").status)
+    }
+
+    @Test
+    fun testDeepLinkFallbackUnset() = testApplication {
+        val rootProvider = RootDataTree {
+            BranchView(RootViewSpec("root", ""), StaticBranchProvider(emptyList()))
+        }
+        rootProvider.refreshProviders()
+
+        application {
+            module(rootProvider, false, logger)
+        }
+
+        assertEquals(HttpStatusCode.NotFound, client.get("/api/fallback/anything").status)
+    }
+
+    @Test
     fun testJobLifecycle() = testApplication {
         val jobTracker = DeferredJobTracker(CoroutineScope(SupervisorJob() + Dispatchers.Default))
         val jobProvider = object : CustomDataTree() {

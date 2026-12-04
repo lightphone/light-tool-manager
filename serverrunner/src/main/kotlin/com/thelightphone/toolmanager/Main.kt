@@ -8,6 +8,7 @@ import io.ktor.server.engine.connector
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.engine.sslConnector
 import io.ktor.server.netty.Netty
+import io.ktor.server.plugins.NotFoundException
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
@@ -107,7 +108,7 @@ fun main() {
         }
     )
 
-    val rootDataProvider = RootDataTree {
+    val rootDataProvider = RootDataTree(deepLinkFallback = ::fallback) {
         BranchView(
             RootViewSpec("root", ""),
             StaticBranchProvider(
@@ -160,6 +161,11 @@ fun main() {
             }
         }
     }.start(wait = true)
+}
+
+private suspend fun fallback(path: String): DataViewSpec {
+    val headerText = "Hmmm...\n\nThere's no content at $path"
+    return TextSpec(label = path.take(25), path = path, headerText = headerText)
 }
 
 private fun getLocalIpAddress(): String? {

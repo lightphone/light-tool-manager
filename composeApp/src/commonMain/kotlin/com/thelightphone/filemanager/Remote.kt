@@ -57,6 +57,8 @@ private suspend fun <T> resultCatching(block: suspend () -> T): Result<T> {
 interface Remote {
     suspend fun ping(): Result<Boolean>
     suspend fun treeAt(path: String): Result<List<DataViewSpec>>
+    // server may want to show some kind of default UI for unmapped paths
+    suspend fun fallbackView(path: String): Result<DataViewSpec>
     suspend fun filesAt(
         path: String,
         page: Int,
@@ -87,6 +89,12 @@ class HttpRemote(private val client: HttpClient, private val apiKey: String?) : 
 
     override suspend fun treeAt(path: String): Result<List<DataViewSpec>> {
         return resultCatching { client.get("${getBaseUrl()}/api/tree/${path.encodePathSegments()}").body<List<DataViewSpec>>() }
+    }
+
+    override suspend fun fallbackView(path: String): Result<DataViewSpec> = resultCatching {
+        val response = client.get("${getBaseUrl()}/api/fallback/${path.encodePathSegments()}")
+        check(response.status.isSuccess()) { "No fallback: ${response.status}" }
+        response.body<DataViewSpec>()
     }
 
     override suspend fun filesAt(
@@ -187,6 +195,9 @@ object PreviewRemote : Remote {
     override suspend fun ping(): Result<Boolean> = Result.success(true)
 
     override suspend fun treeAt(path: String): Result<List<DataViewSpec>> = Result.success(emptyList())
+
+    override suspend fun fallbackView(path: String): Result<DataViewSpec> =
+        Result.failure(NoSuchElementException())
 
     override suspend fun filesAt(
         path: String,
