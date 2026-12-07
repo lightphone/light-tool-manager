@@ -322,7 +322,6 @@ private fun EntriesScreenContent(
     Box(
         modifier = Modifier
             .fillMaxHeight()
-            .widthIn(max = InnerColumnWidth)
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -639,13 +638,19 @@ fun EntryList(
         entries.withIndex().partition { it.value.type == EntryType.Directory }
     }
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = gridItemSize),
-            horizontalArrangement = Arrangement.spacedBy(gridSpacing),
-            verticalArrangement = Arrangement.spacedBy(gridSpacing),
-            state = gridState,
-            modifier = Modifier.fillMaxSize()
-        ) {
+        val columnCount = with(gridSpacing) {
+            ((maxWidth + this) / (gridItemSize + this)).toInt().coerceIn(2, 4)
+        }
+        // Pin the grid's width so each cell is exactly gridItemSize wide
+        val gridWidth = gridItemSize * columnCount + gridSpacing * (columnCount - 1)
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(columnCount),
+                horizontalArrangement = Arrangement.spacedBy(gridSpacing),
+                verticalArrangement = Arrangement.spacedBy(gridSpacing),
+                state = gridState,
+                modifier = Modifier.width(gridWidth).fillMaxHeight()
+            ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 scrollingHeader()
             }
@@ -691,6 +696,7 @@ fun EntryList(
                         }
                     }
                 }
+            }
             }
         }
     }
