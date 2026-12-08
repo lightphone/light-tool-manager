@@ -69,21 +69,18 @@ actual fun triggerFilePicker(
     // Non-standard but supported by every major browser. Recursively selects every file under the
     // chosen directory, each with a webkitRelativePath like "MyFolder/sub/photo.jpg"
     if (directory) input.setAttribute("webkitdirectory", "true")
-
-    // Set synchronously the instant `change` fires — i.e. the moment files are chosen. The
-    // focus-based cancel check below gates on this so a real selection is never misreported as a
-    // cancellation.
-    var fileWasChosen = false
+    // Safari GCs a detached input while the picker is open, so `change` never fires
+    input.setAttribute("style", "display:none")
+    document.body?.appendChild(input)
 
     input.addEventListener("change") { event ->
+        input.remove()
         val files = event.target.asDynamic().files
         val fileCount = files.length as Int
         if (fileCount == 0) {
-            fileWasChosen = true
             onCancelled()
             return@addEventListener
         }
-        fileWasChosen = true
 
         val picked = (0 until fileCount).map { i ->
             val file = files[i]
@@ -95,17 +92,11 @@ actual fun triggerFilePicker(
         onFilesSelected(picked)
     }
 
-    // <input type="file"> has no universally-supported "cancelled" event, so cancellation is
-    // detected by the window regaining focus (the native picker is modal) without `change` ever
-    // having fired. The short delay only needs to cover dialog-close-to-change-event latency
-    // (independent of file size), since `fileWasChosen` — not the reads completing — is what
-    // gates whether this actually reports a cancel.
-    lateinit var onWindowFocus: (Event) -> Unit
-    onWindowFocus = {
-        window.removeEventListener("focus", onWindowFocus)
-        window.setTimeout({ if (!fileWasChosen) onCancelled() }, 300)
+    // Fired when the picker is dismissed (Chrome 113+, Safari 16.4+, Firefox 91+)
+    input.addEventListener("cancel") {
+        input.remove()
+        onCancelled()
     }
-    window.addEventListener("focus", onWindowFocus)
 
     input.asDynamic().click()
 }
