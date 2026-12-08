@@ -99,6 +99,12 @@ import org.jetbrains.compose.resources.vectorResource
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
+enum class UploadSource {
+    File,
+    Folder,
+    Drop,
+}
+
 @Composable
 fun EntriesScreen(
     remote: Remote,
@@ -118,6 +124,7 @@ fun EntriesScreen(
     var lastSelectedIndex by remember(currentPath) { mutableStateOf<Int?>(null) }
     var isReadOnly by remember(currentPath) { mutableStateOf(true) }
     var isUploading by remember(currentPath) { mutableStateOf(false) }
+    var uploadSource by remember(currentPath) { mutableStateOf<UploadSource?>(null) }
     val showDeleteConfirmation = remember(currentPath) { mutableStateOf(false) }
     val pageSize = 150
 
@@ -287,7 +294,13 @@ fun EntriesScreen(
         }
     }
 
-    fun onUpload(files: List<PickedFile>) {
+    fun onUpload(files: List<PickedFile>, source: UploadSource) {
+        // this is just so that one of the upload buttons shows a progress spinner
+        // if the user drags/drops, flag is as a "folder" upload unless its only one file
+        uploadSource = when(source) {
+            UploadSource.File, UploadSource.Folder -> source
+            UploadSource.Drop -> if (files.size > 1) UploadSource.Folder else UploadSource.File
+        }
         coroutineScope.launch {
             uploadFiles(
                 files,
@@ -299,7 +312,7 @@ fun EntriesScreen(
         }
     }
 
-    FileDropTarget(enabled = !isReadOnly && !isUploading, onFilesDropped = ::onUpload) {
+    FileDropTarget(enabled = !isReadOnly && !isUploading, onFilesDropped = { onUpload(it, UploadSource.Drop) }) {
         EntriesScreenContent(
             remote = remote,
             spec = spec,
@@ -313,6 +326,7 @@ fun EntriesScreen(
             totalFiles = totalFiles,
             isReadOnly = isReadOnly,
             isUploading = isUploading,
+            uploadSource = uploadSource,
             showDeleteConfirmation = showDeleteConfirmation,
             // The spec's root folder itself can't be deleted, only folders below it
             canDeleteFolder = currentPath != rootPath,
@@ -349,6 +363,7 @@ private fun EntriesScreenContent(
     totalFiles: Int = 0,
     isReadOnly: Boolean,
     isUploading: Boolean,
+    uploadSource: UploadSource?,
     showDeleteConfirmation: MutableState<Boolean>,
     canDeleteFolder: Boolean,
     sort: Sort,
@@ -359,7 +374,7 @@ private fun EntriesScreenContent(
     onToggleSelectAllMode: () -> Unit = {},
     onDownloadSelected: () -> Unit,
     performDelete: suspend () -> Unit,
-    onUpload: (files: List<PickedFile>) -> Unit
+    onUpload: (files: List<PickedFile>, source: UploadSource) -> Unit
 ) {
     val selectionCount = selectMode.selectionCount(totalFiles)
     val gridState = rememberLazyGridState()
@@ -412,7 +427,7 @@ private fun EntriesScreenContent(
                         }
 
                         event.type == KeyEventType.KeyDown && event.key == Key.Escape -> {
-                            if (showDelete){
+                            if (showDelete) {
                                 showDeleteConfirmation.value = false
                             } else onClearSelection()
                             true
@@ -500,15 +515,22 @@ private fun EntriesScreenContent(
                                     if (!isReadOnly) {
                                         TextButton(
                                             text = "upload file",
-                                            onClick = { triggerFilePicker(onFilesSelected = onUpload) },
-                                            enabled = !isUploading
+                                            onClick = {
+                                                triggerFilePicker(onFilesSelected = { onUpload(it, UploadSource.File) })
+                                            },
+                                            enabled = !isUploading,
+                                            showProgress = isUploading && uploadSource == UploadSource.File
                                         )
                                         TextButton(
                                             text = "upload folder",
                                             onClick = {
-                                                triggerFilePicker(directory = true, onFilesSelected = onUpload)
+                                                triggerFilePicker(
+                                                    directory = true,
+                                                    onFilesSelected = { onUpload(it, UploadSource.Folder) }
+                                                )
                                             },
-                                            enabled = !isUploading
+                                            enabled = !isUploading,
+                                            showProgress = isUploading && uploadSource == UploadSource.Folder
                                         )
                                     }
                                 }
@@ -587,9 +609,15 @@ private fun batchedMessage(names: List<String>, verb: String): String {
 
 // The page label followed by the subdirectories below rootPath, e.g. "Photos / Trips / 2024".
 // Past maxDepth levels, only the deepest maxDepth are shown: "Photos / ... / b / c / d".
-internal fun entriesTitle(label: String, rootPath: String, currentPath: String, maxDepth: Int = 3): String {
+internal fun entriesTitle(
+    label: String,
+    rootPath: String,
+    currentPath: String,
+    maxDepth: Int = 3
+): String {
     val segments = currentPath.removePrefix(rootPath).split('/').filter { it.isNotEmpty() }
-    val shown = if (segments.size > maxDepth) listOf("...") + segments.takeLast(maxDepth) else segments
+    val shown =
+        if (segments.size > maxDepth) listOf("...") + segments.takeLast(maxDepth) else segments
     return (listOf(label) + shown).joinToString(" / ")
 }
 
@@ -739,7 +767,12 @@ fun EntryList(
             }
             if (files.isNotEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    Box(Modifier.padding(top = if (folders.isNotEmpty()) 32.dp else 0.dp, bottom = 8.dp)) {
+                    Box(
+                        Modifier.padding(
+                            top = if (folders.isNotEmpty()) 32.dp else 0.dp,
+                            bottom = 8.dp
+                        )
+                    ) {
                         filesHeader()
                     }
                 }
@@ -989,6 +1022,7 @@ fun EntriesScreenContentPreview() {
                 selectMode = SelectMode.Add(setOf("photos/photo.jpg")),
                 isReadOnly = false,
                 isUploading = false,
+                uploadSource = null,
                 showDeleteConfirmation = showDeleteConfirmation,
                 canDeleteFolder = false,
                 onRetry = { sort = it },
@@ -1000,7 +1034,7 @@ fun EntriesScreenContentPreview() {
                     delay(2.seconds)
                     showDeleteConfirmation.value = false
                 },
-                onUpload = {}
+                onUpload = { _, _ -> }
             )
         }
     }
@@ -1034,6 +1068,7 @@ fun EntriesScreenContentWithFoldersPreview() {
                 selectMode = SelectMode.Add(),
                 isReadOnly = false,
                 isUploading = false,
+                uploadSource = null,
                 showDeleteConfirmation = remember { mutableStateOf(false) },
                 canDeleteFolder = false,
                 onRetry = { sort = it },
@@ -1042,7 +1077,7 @@ fun EntriesScreenContentWithFoldersPreview() {
                 onClearSelection = {},
                 onDownloadSelected = {},
                 performDelete = {},
-                onUpload = {}
+                onUpload = { _, _ -> }
             )
         }
     }
@@ -1066,6 +1101,7 @@ fun EntriesScreenContentLoadingPreview() {
                 selectMode = SelectMode.Add(),
                 isReadOnly = true,
                 isUploading = false,
+                uploadSource = null,
                 showDeleteConfirmation = mutableStateOf(false),
                 canDeleteFolder = false,
                 onRetry = {},
@@ -1074,7 +1110,7 @@ fun EntriesScreenContentLoadingPreview() {
                 onClearSelection = {},
                 onDownloadSelected = {},
                 performDelete = {},
-                onUpload = {}
+                onUpload = { _, _ -> }
             )
         }
     }

@@ -1,13 +1,22 @@
 package com.thelightphone.toolmanager
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -24,6 +33,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -31,11 +41,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.tooling.preview.Devices.DESKTOP
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.thelightphone.filemanager.HttpRemote
 import com.thelightphone.filemanager.Remote
 import com.thelightphone.toolmanager.composeapp.generated.resources.Res
@@ -434,18 +451,55 @@ fun Modifier.dashedBorder(
     )
 }
 
-
 val DisabledColor @Composable get() = MaterialTheme.colorScheme.secondary
 val EnabledColor @Composable get() = MaterialTheme.colorScheme.onSurface
+
+private const val TweenAnimDurationMillis = 100
+
+// text only, no border (like on root "toolbox" menu)
+@Composable
+fun TextLink(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    contentPadding: PaddingValues = PaddingValues(0.dp),
+    color: Color = EnabledColor,
+    hoverColor: Color = EnabledColor.copy(alpha = 0.75f),
+    fontSize: TextUnit = TextUnit.Unspecified,
+    textAlign: TextAlign? = null,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val hovered by interactionSource.collectIsHoveredAsState()
+    val animatedColor by animateColorAsState(
+        targetValue = if (hovered) hoverColor else color,
+        animationSpec = tween(durationMillis = TweenAnimDurationMillis),
+        label = "textLinkColor",
+    )
+    Text(
+        text = text,
+        color = animatedColor,
+        fontSize = fontSize,
+        textAlign = textAlign,
+        modifier = modifier
+            .pointerHoverIcon(PointerIcon.Hand) // finger cursor on web/desktop hover
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null, // suppresses the default highlight box
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(contentPadding), // inside clickable so padding is part of the hit target
+    )
+}
 
 @Composable
 fun TextButton(
     enabled: Boolean,
     text: String,
     dashed: Boolean = false,
+    showProgress: Boolean = false,
     onClick: () -> Unit
 ) {
-
     val borderColor = if (!enabled) DisabledColor else MaterialTheme.colorScheme.onSurface
     val borderWidth = 2.dp
     val borderMod: Modifier.() -> Modifier = if (dashed) {
@@ -453,22 +507,81 @@ fun TextButton(
     } else {
         { border(borderWidth, borderColor) }
     }
+
+    val interactionSource = remember { MutableInteractionSource() }
+    val hovered by interactionSource.collectIsHoveredAsState()
+    val hoverActive = enabled && hovered
+    val animatedContainerColor by animateColorAsState(
+        targetValue = if (hoverActive) EnabledColor else Color.Transparent,
+        animationSpec = tween(durationMillis = TweenAnimDurationMillis),
+        label = "textButtonContainer",
+    )
+    val animatedContentColor by animateColorAsState(
+        targetValue = if (hoverActive) MaterialTheme.colorScheme.background else EnabledColor,
+        animationSpec = tween(durationMillis = TweenAnimDurationMillis),
+        label = "textButtonContent",
+    )
+
     Button(
         enabled = enabled,
         onClick = onClick,
         shape = RectangleShape,
         colors = ButtonDefaults.buttonColors(
-            containerColor = Color.Transparent,
-            contentColor = EnabledColor,
+            containerColor = animatedContainerColor,
+            contentColor = animatedContentColor,
             disabledContentColor = DisabledColor
         ),
         elevation = null,
+        interactionSource = interactionSource,
         contentPadding = PaddingValues(
             horizontal = if (dashed) 24.dp else 12.dp,
         ),
-        modifier = Modifier.borderMod().height(44.dp)
+        modifier = Modifier
+            .pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default)
+            .borderMod()
+            .height(44.dp)
     ) {
-        Text(text, textAlign = TextAlign.Center)
+        Box(contentAlignment = Alignment.Center) {
+            // Text stays in layout (keeping the button's size) but is hidden while progress shows
+            Text(
+                text,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.alpha(if (showProgress) 0f else 1f)
+            )
+            if (showProgress) {
+                CircularProgressIndicator(
+                    color = if (enabled) EnabledColor else DisabledColor,
+                    modifier = Modifier.height(26.dp).width(26.dp),
+                    strokeWidth = 3.dp
+                )
+            }
+        }
     }
 }
 
+@Preview(device = DESKTOP)
+@Composable
+private fun TextButtonPreview() {
+    AppTheme {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            TextButton(enabled = true, text = "enabled") { }
+            TextButton(enabled = false, text = "disabled") { }
+            TextButton(enabled = true, text = "dashed enabled", dashed = true) { }
+            TextButton(enabled = false, text = "dashed disabled", dashed = true) { }
+            TextButton(enabled = false, text = "progress", dashed = true, showProgress = true) { }
+            TextButton(enabled = true, text = "progress", dashed = false, showProgress = true) { }
+        }
+    }
+}
+
+@Preview(device = DESKTOP)
+@Composable
+private fun TextLinkPreview() {
+    AppTheme {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            TextLink(text = "plain link", onClick = { })
+            TextLink(text = "with font size", fontSize = 24.sp, onClick = { })
+            TextLink(text = "centered link", textAlign = TextAlign.Center, onClick = { }, modifier = Modifier.width(180.dp))
+        }
+    }
+}

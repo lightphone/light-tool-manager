@@ -108,6 +108,7 @@ fun PairingScreen() {
             TextButton(
                 enabled = code.length == CODE_LENGTH && !pairing,
                 text = "pair",
+                showProgress = pairing,
                 onClick = ::submit,
             )
         }

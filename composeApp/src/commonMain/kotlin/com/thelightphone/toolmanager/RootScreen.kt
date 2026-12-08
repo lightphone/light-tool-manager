@@ -1,8 +1,8 @@
 package com.thelightphone.toolmanager
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -95,13 +95,12 @@ fun RootList(
         modifier = Modifier.fillMaxWidth().padding(top = 40.dp)
     ) {
         pages.forEach { page ->
-            Text(
+            TextLink(
                 text = page.label,
+                onClick = { onPageClick(page) },
                 textAlign = TextAlign.Center,
                 fontSize = 40.sp,
-                modifier = Modifier
-                    .clickable { onPageClick(page) }
-                    .padding(vertical = 14.dp, horizontal = 18.dp)
+                contentPadding = PaddingValues(vertical = 14.dp, horizontal = 18.dp),
             )
         }
     }
