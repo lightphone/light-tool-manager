@@ -8,9 +8,12 @@ import com.thelightphone.toolmanager.datatree.JobStart
 import com.thelightphone.toolmanager.datatree.JobStatus
 import com.thelightphone.toolmanager.datatree.RootDataTree
 import com.thelightphone.toolmanager.datatree.StaticBranchProvider
+import io.ktor.client.call.body
+import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.*
 import io.ktor.client.statement.*
 import io.ktor.http.*
+import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.testing.*
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -21,6 +24,7 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.InputStream
 import java.nio.file.Path
+import java.util.zip.ZipInputStream
 import kotlin.test.*
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -69,6 +73,113 @@ class ApplicationTest {
             val response = client.get("/api/tree")
             assertEquals(HttpStatusCode.OK, response.status)
             assertTrue(response.bodyAsText().contains("files"))
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun testSelectAllSubtractModeOperations() = testApplication {
+        // Local client with JSON content negotiation so request bodies serialize
+        val client = createClient {
+            install(ContentNegotiation) {
+                json()
+            }
+        }
+        val tempDir = File(System.getProperty("java.io.tmpdir"), "apptest-${System.nanoTime()}")
+        tempDir.mkdirs()
+        listOf("a.txt", "b.txt", "c.txt").forEach { name ->
+            File(tempDir, name).writeText("content of $name")
+        }
+        try {
+            val provider = FileDataTree(
+                tempDir,
+                emptyMap()
+            )
+            val view = LeafView(FileBrowserSpec("files", "files"), provider)
+            val rootProvider =
+                RootDataTree {
+                    BranchView(
+                        RootViewSpec("root", ""),
+                        StaticBranchProvider(
+                            listOf(view)
+                        )
+                    )
+                }
+            rootProvider.refreshProviders()
+
+            application {
+                module(rootProvider, false, logger)
+            }
+
+            // totalFiles drives select-all counts on the client
+            val listing = Json.decodeFromString<PaginatedResponse<Entry>>(
+                client.get("/api/files/files?page=1&size=10").bodyAsText()
+            )
+            assertEquals(3, listing.pagination.totalFiles)
+
+            // Select-all download with everything excluded is an empty selection
+            val allExcluded = client.post("/api/download-select-all") {
+                contentType(ContentType.Application.Json)
+                setBody(
+                    SelectAllDownloadRequest(
+                        directory = "files",
+                        excludedPaths = listing.data.map { it.path },
+                        expectedCount = 0
+                    )
+                )
+            }
+            assertEquals(HttpStatusCode.BadRequest, allExcluded.status)
+
+            // Subtract-mode download: every file except the excluded one
+            val excludedPath = listing.data.first { it.title == "b.txt" }.path
+            val tokenResponse = client.post("/api/download-select-all") {
+                contentType(ContentType.Application.Json)
+                setBody(
+                    SelectAllDownloadRequest(
+                        directory = "files",
+                        excludedPaths = listOf(excludedPath),
+                        expectedCount = 2
+                    )
+                )
+            }
+            assertEquals(HttpStatusCode.OK, tokenResponse.status)
+            val token = Json.decodeFromString<DownloadTokenResponse>(tokenResponse.bodyAsText()).token
+
+            val zipEntryNames = mutableListOf<String>()
+            val zipBytes = client.get("/api/download-zip/$token").body<ByteArray>()
+            ZipInputStream(zipBytes.inputStream()).use { zip ->
+                while (true) {
+                    val entry = zip.nextEntry ?: break
+                    zipEntryNames.add(entry.name)
+                }
+            }
+            assertEquals(listOf("a.txt", "c.txt"), zipEntryNames.sorted())
+
+            // A count that no longer matches the folder is refused and deletes nothing
+            val staleResponse = client.post("/api/files/delete-bulk") {
+                contentType(ContentType.Application.Json)
+                setBody(BulkDeleteRequest(directory = "files", excludedPaths = listOf(excludedPath), expectedCount = 1))
+            }
+            assertEquals(HttpStatusCode.Conflict, staleResponse.status)
+            assertEquals(3, tempDir.listFiles()!!.size)
+
+            val staleDownload = client.post("/api/download-select-all") {
+                contentType(ContentType.Application.Json)
+                setBody(SelectAllDownloadRequest(directory = "files", expectedCount = 5))
+            }
+            assertEquals(HttpStatusCode.Conflict, staleDownload.status)
+
+            // Subtract-mode bulk delete: every file except the excluded one
+            val bulkResponse = client.post("/api/files/delete-bulk") {
+                contentType(ContentType.Application.Json)
+                setBody(BulkDeleteRequest(directory = "files", excludedPaths = listOf(excludedPath), expectedCount = 2))
+            }
+            assertEquals(HttpStatusCode.OK, bulkResponse.status)
+            val bulkDelete = Json.decodeFromString<BulkDeleteResponse>(bulkResponse.bodyAsText())
+            assertEquals(2, bulkDelete.deletedCount)
+            assertEquals(0, bulkDelete.failedCount)
+            assertEquals(listOf("b.txt"), tempDir.listFiles()!!.map { it.name }.sorted())
         } finally {
             tempDir.deleteRecursively()
         }

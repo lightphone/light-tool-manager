@@ -2,6 +2,8 @@ package com.thelightphone.filemanager
 
 import coil3.PlatformContext
 import coil3.request.ImageRequest
+import com.thelightphone.toolmanager.BulkDeleteRequest
+import com.thelightphone.toolmanager.BulkDeleteResponse
 import com.thelightphone.toolmanager.DataViewSpec
 import com.thelightphone.toolmanager.DirectoryMeta
 import com.thelightphone.toolmanager.DownloadRequest
@@ -13,6 +15,7 @@ import com.thelightphone.toolmanager.JobStartResponse
 import com.thelightphone.toolmanager.JobStatusResponse
 import com.thelightphone.toolmanager.PaginatedResponse
 import com.thelightphone.toolmanager.PaginationInfo
+import com.thelightphone.toolmanager.SelectAllDownloadRequest
 import com.thelightphone.toolmanager.SortBy
 import com.thelightphone.toolmanager.SortOrder
 import com.thelightphone.toolmanager.SignatureQueryParam
@@ -53,6 +56,9 @@ private suspend fun <T> resultCatching(block: suspend () -> T): Result<T> {
     }
 }
 
+// server's file list no longer matches the confirmed select-all count
+class SelectionChangedException : Exception("Folder contents changed - review the selection and try again")
+
 // Abstraction for fetching data from the server
 interface Remote {
     suspend fun ping(): Result<Boolean>
@@ -68,10 +74,17 @@ interface Remote {
     ): Result<PaginatedResponse<Entry>>
     suspend fun metaAt(path: String): Result<DirectoryMeta>
     suspend fun requestDownloadToken(paths: List<String>): Result<DownloadTokenResponse>
+    // select-all: every file in directory except excludedPaths
+    suspend fun requestSelectAllDownloadToken(
+        directory: String, excludedPaths:
+        List<String>,
+        expectedCount: Int
+    ): Result<DownloadTokenResponse>
     suspend fun startJob(path: String, params: Map<String, String> = emptyMap()): Result<JobStartResponse>
     suspend fun jobStatus(path: String, jobId: String): Result<JobStatusResponse>
     suspend fun notifyUpload(path: String): Result<Unit>
     suspend fun deleteFile(path: String): Result<Boolean>
+    suspend fun deleteAllExcept(directory: String, excludedPaths: List<String>, expectedCount: Int): Result<BulkDeleteResponse>
     suspend fun uploadBytes(url: String, bytes: ByteArray, timeoutMillis: Long): HttpStatusCode
     suspend fun uploadOctetStream(path: String, fileName: String, bytes: ByteArray, timeoutMillis: Long): HttpStatusCode
     suspend fun downloadFile(token: String)
@@ -125,6 +138,19 @@ class HttpRemote(private val client: HttpClient, private val apiKey: String?) : 
         response.body<DownloadTokenResponse>()
     }
 
+    override suspend fun requestSelectAllDownloadToken(
+        directory: String,
+        excludedPaths: List<String>,
+        expectedCount: Int
+    ): Result<DownloadTokenResponse> = resultCatching {
+        val response = client.post("${getBaseUrl()}/api/download-select-all") {
+            contentType(ContentType.Application.Json)
+            setBody(SelectAllDownloadRequest(directory, excludedPaths, expectedCount))
+        }
+        checkSelectAllStatus(response.status, "Download request failed")
+        response.body<DownloadTokenResponse>()
+    }
+
     override suspend fun startJob(path: String, params: Map<String, String>): Result<JobStartResponse> = resultCatching {
         val response = client.post("${getBaseUrl()}/api/job/${path.encodePathSegments()}") {
             contentType(ContentType.Application.Json)
@@ -148,6 +174,24 @@ class HttpRemote(private val client: HttpClient, private val apiKey: String?) : 
 
     override suspend fun deleteFile(path: String): Result<Boolean> = resultCatching {
         client.delete("${getBaseUrl()}/api/files/${path.encodePathSegments()}").status.isSuccess()
+    }
+
+    override suspend fun deleteAllExcept(
+        directory: String,
+        excludedPaths: List<String>,
+        expectedCount: Int
+    ): Result<BulkDeleteResponse> = resultCatching {
+        val response = client.post("${getBaseUrl()}/api/files/delete-bulk") {
+            contentType(ContentType.Application.Json)
+            setBody(BulkDeleteRequest(directory = directory, excludedPaths = excludedPaths, expectedCount = expectedCount))
+        }
+        checkSelectAllStatus(response.status, "Bulk delete failed")
+        response.body<BulkDeleteResponse>()
+    }
+
+    private fun checkSelectAllStatus(status: HttpStatusCode, prefix: String) {
+        if (status == HttpStatusCode.Conflict) throw SelectionChangedException()
+        check(status.isSuccess()) { "$prefix: $status" }
     }
 
     override suspend fun uploadBytes(url: String, bytes: ByteArray, timeoutMillis: Long): HttpStatusCode {
@@ -224,6 +268,13 @@ object PreviewRemote : Remote {
     override suspend fun requestDownloadToken(paths: List<String>): Result<DownloadTokenResponse> =
         Result.success(DownloadTokenResponse(token = "preview-token", expiresAt = ""))
 
+    override suspend fun requestSelectAllDownloadToken(
+        directory: String,
+        excludedPaths: List<String>,
+        expectedCount: Int
+    ): Result<DownloadTokenResponse> =
+        Result.success(DownloadTokenResponse(token = "preview-token", expiresAt = ""))
+
     override suspend fun startJob(path: String, params: Map<String, String>): Result<JobStartResponse> =
         Result.success(JobStartResponse(jobId = "preview-job"))
 
@@ -233,6 +284,9 @@ object PreviewRemote : Remote {
     override suspend fun notifyUpload(path: String): Result<Unit> = Result.success(Unit)
 
     override suspend fun deleteFile(path: String): Result<Boolean> = Result.success(true)
+
+    override suspend fun deleteAllExcept(directory: String, excludedPaths: List<String>, expectedCount: Int): Result<BulkDeleteResponse> =
+        Result.success(BulkDeleteResponse(deletedCount = 0))
 
     override suspend fun uploadBytes(url: String, bytes: ByteArray, timeoutMillis: Long): HttpStatusCode =
         HttpStatusCode.OK
