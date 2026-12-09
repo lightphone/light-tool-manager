@@ -14,6 +14,9 @@ data class PaginationInfo(
     val totalPages: Int,
     val pageSize: Int,
     val totalItems: Int,
+    // non-directory count, for select-all
+    // 0 disables select-all
+    val totalFiles: Int = 0,
     val hasNext: Boolean,
     val hasPrevious: Boolean
 )

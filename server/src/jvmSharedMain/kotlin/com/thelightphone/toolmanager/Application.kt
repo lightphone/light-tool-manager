@@ -152,6 +152,14 @@ fun Application.module(
 
     val downloadTokenManager = DownloadTokenManager()
 
+    suspend fun ApplicationCall.respondDownloadToken(paths: List<String>) {
+        if (paths.isEmpty()) {
+            respond(HttpStatusCode.BadRequest, ErrorResponse("EMPTY_SELECTION", "No files selected for download"))
+        } else {
+            respond(HttpStatusCode.OK, downloadTokenManager.createToken(paths))
+        }
+    }
+
     routing {
         staticResources("/", "static") {
             default("index.html")
@@ -376,6 +384,32 @@ fun Application.module(
             )
         }
 
+        // select-all delete: every file in directory except excluded
+        post("/api/files/delete-bulk") {
+            val deleteRequest = call.receive<BulkDeleteRequest>()
+            rootDataProvider.resolveSelectAll(
+                deleteRequest.directory,
+                deleteRequest.excludedPaths,
+                deleteRequest.expectedCount
+            ).fold(
+                onSuccess = { targets ->
+                    var deletedCount = 0
+                    var failedCount = 0
+                    for (target in targets) {
+                        rootDataProvider.delete(Path.of(target)).fold(
+                            onSuccess = { deletedCount++ },
+                            onFailure = { failedCount++ }
+                        )
+                    }
+                    call.respond(
+                        HttpStatusCode.OK,
+                        BulkDeleteResponse(deletedCount = deletedCount, failedCount = failedCount)
+                    )
+                },
+                onFailure = { call.respondError(it) }
+            )
+        }
+
         post("/api/rename/{path...}") {
             val filePath = call.parameters.getAll("path")?.joinToString("/")
             if (filePath == null) {
@@ -493,16 +527,17 @@ fun Application.module(
 
         // Bulk download: create token
         post("/api/download") {
-            val downloadRequest = call.receive<DownloadRequest>()
-            if (downloadRequest.paths.isEmpty()) {
-                call.respond(
-                    HttpStatusCode.BadRequest,
-                    ErrorResponse("EMPTY_SELECTION", "No files selected for download")
+            call.respondDownloadToken(call.receive<DownloadRequest>().paths)
+        }
+
+        // Bulk download, select-all: create token
+        post("/api/download-select-all") {
+            val request = call.receive<SelectAllDownloadRequest>()
+            rootDataProvider.resolveSelectAll(request.directory, request.excludedPaths, request.expectedCount)
+                .fold(
+                    onSuccess = { call.respondDownloadToken(it) },
+                    onFailure = { call.respondError(it) }
                 )
-                return@post
-            }
-            val tokenResponse = downloadTokenManager.createToken(downloadRequest.paths)
-            call.respond(HttpStatusCode.OK, tokenResponse)
         }
 
         // Bulk download: stream zip by token
@@ -549,8 +584,25 @@ fun Application.module(
     }
 }
 
+// folder contents no longer match what the client confirmed
+class SelectionChangedException(message: String) : Exception(message)
+
+// files in directory minus excluded, fails if provided count differs from expectedCount
+private suspend fun RootDataTree.resolveSelectAll(
+    directory: String,
+    excludedPaths: List<String>,
+    expectedCount: Int
+): Result<List<String>> = listFilePaths(Path.of(directory)).mapCatching { allPaths ->
+    val targets = allPaths - excludedPaths.toSet()
+    if (targets.size != expectedCount) {
+        throw SelectionChangedException("Folder changed: expected $expectedCount file(s), found ${targets.size}")
+    }
+    targets
+}
+
 private suspend fun ApplicationCall.respondError(error: Throwable) {
     val (status, code) = when (error) {
+        is SelectionChangedException -> HttpStatusCode.Conflict to "SELECTION_CHANGED"
         is NoSuchElementException -> HttpStatusCode.NotFound to "NOT_FOUND"
         is SecurityException -> HttpStatusCode.Forbidden to "FORBIDDEN"
         is IllegalArgumentException -> HttpStatusCode.BadRequest to "BAD_REQUEST"

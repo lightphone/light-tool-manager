@@ -180,6 +180,7 @@ abstract class CachingDataTree(
 
         return allEntries.map { sorted ->
             val totalItems = sorted.size
+            val totalFiles = sorted.count { it.type != EntryType.Directory }
             val totalPages =
                 if (totalItems == 0) 1 else (totalItems + pageRequest.size - 1) / pageRequest.size
             val startIndex = pageRequest.offset
@@ -194,6 +195,7 @@ abstract class CachingDataTree(
                     totalPages = totalPages,
                     pageSize = pageRequest.size,
                     totalItems = totalItems,
+                    totalFiles = totalFiles,
                     hasNext = pageRequest.page < totalPages,
                     hasPrevious = pageRequest.page > 1
                 )
@@ -232,6 +234,11 @@ abstract class CachingDataTree(
             }
         }
     }
+
+    override suspend fun listFilePaths(directoryPath: Path): Result<List<String>> =
+        getOrFetchEntries(directoryPath, invalidateCache = false).map { entries ->
+            entries.fileEntries.map { it.path }
+        }
 
     override suspend fun delete(filePath: Path): Result<Int> {
         if (readOnly) return Result.failure(SecurityException("Path is read-only: $filePath"))

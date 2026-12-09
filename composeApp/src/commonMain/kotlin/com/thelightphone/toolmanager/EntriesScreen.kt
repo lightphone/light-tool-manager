@@ -50,6 +50,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -69,6 +71,7 @@ import coil3.compose.LocalAsyncImagePreviewHandler
 import coil3.compose.LocalPlatformContext
 import com.thelightphone.filemanager.PreviewRemote
 import com.thelightphone.filemanager.Remote
+import com.thelightphone.filemanager.SelectionChangedException
 import com.thelightphone.toolmanager.composeapp.generated.resources.Res
 import com.thelightphone.toolmanager.composeapp.generated.resources.ic_reverse_order_white
 import com.thelightphone.toolmanager.composeapp.generated.resources.ic_trash
@@ -110,7 +113,8 @@ fun EntriesScreen(
     var sort by remember(currentPath) { mutableStateOf(Sort()) }
     var currentPage by remember(currentPath) { mutableStateOf(1) }
     var hasMorePages by remember(currentPath) { mutableStateOf(true) }
-    var selectedPaths by remember(currentPath) { mutableStateOf<Set<String>>(emptySet()) }
+    var selectMode by remember(currentPath) { mutableStateOf<SelectMode>(SelectMode.Add()) }
+    var totalFiles by remember(currentPath) { mutableStateOf(0) }
     var lastSelectedIndex by remember(currentPath) { mutableStateOf<Int?>(null) }
     var isReadOnly by remember(currentPath) { mutableStateOf(true) }
     var isUploading by remember(currentPath) { mutableStateOf(false) }
@@ -141,6 +145,7 @@ fun EntriesScreen(
 
                 currentPage = page
                 hasMorePages = response.pagination.hasNext
+                totalFiles = response.pagination.totalFiles
             } catch (e: CancellationException) {
                 // Not a real failure, happens when navigating a way with active coroutine
                 // rethrow so the coroutine actually cancels.
@@ -153,35 +158,68 @@ fun EntriesScreen(
         }
     }
 
+    fun toggleSelectAllMode() {
+        selectMode = selectMode.toggled()
+        lastSelectedIndex = null
+    }
+
     // accumulate is true if holding shift key
     fun toggleSelection(path: String, index: Int, accumulate: Boolean = false) {
+        val current = selectMode.trackedPaths
         val lastIndexSnapshot = lastSelectedIndex
-        if (accumulate && lastIndexSnapshot != null) {
+        selectMode = if (accumulate && lastIndexSnapshot != null) {
+            // shift-click adds the range to the tracked set (selected in Add, excluded in Subtract)
             val range = if (index < lastIndexSnapshot) {
                 index..lastIndexSnapshot
             } else {
                 lastIndexSnapshot..index
             }
-            val selections = range.mapNotNull { i ->
+            val rangePaths = range.mapNotNull { i ->
                 allEntries.getOrNull(i)?.takeIf { it.type != EntryType.Directory }?.path
             }
-            selectedPaths += selections
+            selectMode.withTracked(current + rangePaths)
         } else {
-            selectedPaths = if (selectedPaths.contains(path)) {
-                selectedPaths - path
-            } else {
-                selectedPaths + path
-            }
+            selectMode.withTracked(
+                if (current.contains(path)) current - path else current + path
+            )
         }
         lastSelectedIndex = index
     }
 
+    // this means the folder state changed before the select-all delete actually happened
+    fun onSelectAllFailure(e: Throwable, prefix: String) {
+        onAlert(failureAlert(e, prefix))
+        if (e is SelectionChangedException) {
+            selectMode = SelectMode.Add()
+            loadEntries(sort, 1)
+        }
+    }
+
     fun downloadSelected() {
-        if (selectedPaths.isEmpty()) return
-        coroutineScope.launch {
-            remote.requestDownloadToken(selectedPaths.toList()).onSuccess { tokenResponse ->
-                remote.downloadFile(tokenResponse.token)
-                selectedPaths = emptySet()
+        when (val mode = selectMode) {
+            is SelectMode.Subtract -> {
+                val selectionCount = mode.selectionCount(totalFiles)
+                if (selectionCount <= 0) return
+                coroutineScope.launch {
+                    remote.requestSelectAllDownloadToken(currentPath, mode.excludedPaths.toList(), selectionCount)
+                        .onSuccess { tokenResponse ->
+                            remote.downloadFile(tokenResponse.token)
+                            selectMode = SelectMode.Add()
+                        }
+                        .onFailure { e -> onSelectAllFailure(e, "Download failed") }
+                }
+            }
+
+            is SelectMode.Add -> {
+                if (mode.selectedPaths.isEmpty()) return
+                coroutineScope.launch {
+                    remote.requestDownloadToken(mode.selectedPaths.toList())
+                        .onSuccess { tokenResponse ->
+                            remote.downloadFile(tokenResponse.token)
+                            selectMode = SelectMode.Add()
+                        }
+                        .onFailure { e -> onAlert(failureAlert(e, "Download failed")) }
+                }
             }
         }
     }
@@ -210,6 +248,45 @@ fun EntriesScreen(
         TitleOverride(entriesTitle(spec.label, rootPath, currentPath))
     }
 
+    suspend fun performDelete() {
+        val mode = selectMode
+        val selectionCount = mode.selectionCount(totalFiles)
+        when {
+            selectionCount > 0 && mode is SelectMode.Subtract -> {
+                remote.deleteAllExcept(currentPath, mode.excludedPaths.toList(), selectionCount)
+                    .onSuccess { result ->
+                        onAlert(ToolManagerAlert("${result.deletedCount} file(s) deleted successfully"))
+                        if (result.failedCount > 0) {
+                            onAlert(ToolManagerAlert("${result.failedCount} file(s) failed to delete"))
+                        }
+                        selectMode = SelectMode.Add()
+                        loadEntries(sort, 1)
+                    }
+                    .onFailure { e -> onSelectAllFailure(e, "Delete failed") }
+                showDeleteConfirmation.value = false
+            }
+
+            selectionCount > 0 && mode is SelectMode.Add -> {
+                deleteFiles(mode.selectedPaths.toList(), remote) {
+                    selectMode = SelectMode.Add()
+                    loadEntries(sort, 1)
+                }
+                showDeleteConfirmation.value = false
+            }
+
+            currentPath != rootPath -> {
+                // nothing selected: delete the current directory (but not at root)
+                val folderPath = currentPath
+                deleteFiles(listOf(folderPath), remote) { deleted ->
+                    showDeleteConfirmation.value = false
+                    if (folderPath in deleted) {
+                        currentPath = folderPath.substringBeforeLast("/")
+                    }
+                }
+            }
+        }
+    }
+
     fun onUpload(files: List<PickedFile>) {
         coroutineScope.launch {
             uploadFiles(
@@ -232,7 +309,8 @@ fun EntriesScreen(
             isLoading = isLoading,
             isLoadingMore = isLoadingMore,
             hasMorePages = hasMorePages,
-            selectedPaths = selectedPaths,
+            selectMode = selectMode,
+            totalFiles = totalFiles,
             isReadOnly = isReadOnly,
             isUploading = isUploading,
             showDeleteConfirmation = showDeleteConfirmation,
@@ -249,26 +327,10 @@ fun EntriesScreen(
                     toggleSelection(entry.path, index, accumulate)
                 }
             },
-            onClearSelection = { selectedPaths = emptySet() },
+            onClearSelection = { selectMode = SelectMode.Add() },
+            onToggleSelectAllMode = { toggleSelectAllMode() },
             onDownloadSelected = ::downloadSelected,
-            performDelete = suspend {
-                if (selectedPaths.isNotEmpty()) {
-                    deleteFiles(selectedPaths.toList(), remote) {
-                        selectedPaths = emptySet()
-                        loadEntries(sort, 1)
-                    }
-                    showDeleteConfirmation.value = false
-                } else if (currentPath != rootPath) {
-                    // if there's nothing selected, delete the current directory (but not if at root)
-                    val folderPath = currentPath
-                    deleteFiles(listOf(folderPath), remote) { deleted ->
-                        showDeleteConfirmation.value = false
-                        if (folderPath in deleted) {
-                            currentPath = folderPath.substringBeforeLast("/")
-                        }
-                    }
-                }
-            },
+            performDelete = ::performDelete,
             onUpload = ::onUpload
         )
     }
@@ -283,7 +345,8 @@ private fun EntriesScreenContent(
     isLoading: Boolean,
     isLoadingMore: Boolean,
     hasMorePages: Boolean,
-    selectedPaths: Set<String>,
+    selectMode: SelectMode = SelectMode.Add(),
+    totalFiles: Int = 0,
     isReadOnly: Boolean,
     isUploading: Boolean,
     showDeleteConfirmation: MutableState<Boolean>,
@@ -293,13 +356,18 @@ private fun EntriesScreenContent(
     onLoadMore: () -> Unit,
     onEntryClick: (Entry, Int, Boolean) -> Unit,
     onClearSelection: () -> Unit,
+    onToggleSelectAllMode: () -> Unit = {},
     onDownloadSelected: () -> Unit,
     performDelete: suspend () -> Unit,
     onUpload: (files: List<PickedFile>) -> Unit
 ) {
+    val selectionCount = selectMode.selectionCount(totalFiles)
     val gridState = rememberLazyGridState()
     val focusRequester = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focusRequester.requestFocus() }
+    LaunchedEffect(currentPath) { focusRequester.requestFocus() }
+    // clearing the selection disables the focused download button; reclaim focus for shortcuts
+    val hasSelection = selectionCount > 0
+    LaunchedEffect(hasSelection) { if (!hasSelection) focusRequester.requestFocus() }
     var isShiftPressed by remember { mutableStateOf(false) }
     val latestIsLoadingMore by rememberUpdatedState(isLoadingMore)
     val latestHasMorePages by rememberUpdatedState(hasMorePages)
@@ -338,6 +406,12 @@ private fun EntriesScreenContent(
                             false
                         }
 
+                        !showDelete && event.type == KeyEventType.KeyDown && event.key == Key.A &&
+                            (event.isCtrlPressed || event.isMetaPressed) -> {
+                            onToggleSelectAllMode()
+                            true
+                        }
+
                         event.type == KeyEventType.KeyDown && event.key == Key.Escape -> {
                             if (showDelete){
                                 showDeleteConfirmation.value = false
@@ -366,7 +440,7 @@ private fun EntriesScreenContent(
                         entries = entries,
                         gridState = gridState,
                         isLoadingMore = isLoadingMore,
-                        selectedPaths = selectedPaths,
+                        selectMode = selectMode,
                         onEntryClick = { entry, index ->
                             onEntryClick(
                                 entry,
@@ -397,7 +471,7 @@ private fun EntriesScreenContent(
                                 .widthIn(max = InnerColumnWidth)
                                 .background(MaterialTheme.colorScheme.background)
                         ) {
-                            val optionsSelected = selectedPaths.isNotEmpty()
+                            val optionsSelected = selectionCount > 0
                             val deleteEnabled = optionsSelected || canDeleteFolder
                             Row(
                                 horizontalArrangement = Arrangement.Center,
@@ -449,10 +523,10 @@ private fun EntriesScreenContent(
         }
 
         if (showDelete) {
-            if (selectedPaths.isNotEmpty()) {
+            if (selectionCount > 0) {
                 ConfirmationScreen(
                     title = "Delete files",
-                    "Are you sure you want to delete ${selectedPaths.size} file(s)?\n\n You cannot undo this.",
+                    "Are you sure you want to delete $selectionCount file(s)?\n\n You cannot undo this.",
                     "delete files",
                     action = performDelete
                 )
@@ -624,7 +698,7 @@ fun EntryList(
     entries: List<Entry>,
     gridState: LazyGridState,
     isLoadingMore: Boolean,
-    selectedPaths: Set<String>,
+    selectMode: SelectMode = SelectMode.Add(),
     onEntryClick: (Entry, Int) -> Unit,
     scrollingHeader: @Composable () -> Unit,
     // shown above the files section, e.g. sort controls
@@ -668,7 +742,7 @@ fun EntryList(
                     EntryListItem(
                         remote = remote,
                         entry = item,
-                        isSelected = selectedPaths.contains(item.path),
+                        isSelected = selectMode.isSelected(item.path),
                         onClick = { onEntryClick(item, idx) }
                     )
                 }
@@ -906,7 +980,7 @@ fun EntriesScreenContentPreview() {
                 isLoading = false,
                 isLoadingMore = false,
                 hasMorePages = true,
-                selectedPaths = setOf("photos/photo.jpg"),
+                selectMode = SelectMode.Add(setOf("photos/photo.jpg")),
                 isReadOnly = false,
                 isUploading = false,
                 showDeleteConfirmation = showDeleteConfirmation,
@@ -951,7 +1025,7 @@ fun EntriesScreenContentWithFoldersPreview() {
                 isLoading = false,
                 isLoadingMore = false,
                 hasMorePages = false,
-                selectedPaths = emptySet(),
+                selectMode = SelectMode.Add(),
                 isReadOnly = false,
                 isUploading = false,
                 showDeleteConfirmation = remember { mutableStateOf(false) },
@@ -983,7 +1057,7 @@ fun EntriesScreenContentLoadingPreview() {
                 isLoading = true,
                 isLoadingMore = false,
                 hasMorePages = false,
-                selectedPaths = emptySet(),
+                selectMode = SelectMode.Add(),
                 isReadOnly = true,
                 isUploading = false,
                 showDeleteConfirmation = mutableStateOf(false),

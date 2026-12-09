@@ -30,6 +30,9 @@ interface LeafDataTree : DataTree {
     suspend fun <T> writeBytes(filePath: Path, block: suspend (OutputStream) -> T): Result<T>
     suspend fun delete(filePath: Path): Result<Int>
     suspend fun rename(filePath: Path, newName: String): Result<Boolean>
+    // every file path directly in directoryPath, same namespace as getDirectoryForPath
+    suspend fun listFilePaths(directoryPath: Path): Result<List<String>> =
+        Result.failure(UnsupportedOperationException("Listing all files is not supported at this path"))
     suspend fun getDirectoryMeta(directoryPath: Path): Result<DirectoryMeta>
     suspend fun notify(directoryPath: Path)
 

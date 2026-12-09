@@ -180,6 +180,16 @@ class RootDataTree(
         }
     }
 
+    override suspend fun listFilePaths(directoryPath: Path): Result<List<String>> {
+        return withProvider(directoryPath) { dataProvider, subPath, consumed ->
+            dataProvider.listFilePaths(subPath).map { paths ->
+                // prefix with leaf root, matching getDirectoryForPath
+                val consumedStr = consumed.toString()
+                paths.map { p -> if (consumedStr == ".") p else "$consumedStr/$p" }
+            }
+        }
+    }
+
     override suspend fun getBytes(filePath: Path): Result<InputStream> {
         return withProvider(filePath) { dataProvider, subPath, _ ->
             dataProvider.getBytes(subPath)
