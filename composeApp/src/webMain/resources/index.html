@@ -5,15 +5,16 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Light Tool Manager</title>
     <link type="text/css" rel="stylesheet" href="styles.css">
+    <style>
+        @keyframes spin { to { transform: rotate(360deg); } }
+        .spinner { animation: spin 1s linear infinite; will-change: transform; }
+    </style>
 </head>
 <body style="text-align: center; align-content: center; background-color: #222222; margin: 0;">
-<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 50 50" role="presentation">
+<svg class="spinner" xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 50 50" role="presentation">
     <circle cx="25" cy="25" r="20" stroke="#333" stroke-width="4" fill="none"/>
     <circle cx="25" cy="25" r="20" stroke="#fff" stroke-width="4" fill="none" stroke-linecap="round"
-            stroke-dasharray="90 125">
-        <animateTransform attributeName="transform" type="rotate" from="0 25 25" to="360 25 25" dur="1s"
-                          repeatCount="indefinite"/>
-    </circle>
+            stroke-dasharray="90 125"/>
 </svg>
 <script type="application/javascript" src="composeApp.js"></script>
 </body>
