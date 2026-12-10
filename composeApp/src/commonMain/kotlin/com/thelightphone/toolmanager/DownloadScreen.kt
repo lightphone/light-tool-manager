@@ -30,6 +30,7 @@ fun DownloadScreen(
             enabled = !isDownloading,
             text = spec.buttonText,
             dashed = false,
+            showProgress = isDownloading,
             onClick = onDownloadClick,
         )
     }

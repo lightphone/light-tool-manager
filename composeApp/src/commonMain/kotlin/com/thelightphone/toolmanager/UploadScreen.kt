@@ -30,6 +30,7 @@ fun UploadScreen(
             enabled = !isUploading,
             text = spec.buttonText,
             dashed = true,
+            showProgress = isUploading,
             onClick = onUploadClick,
         )
     }

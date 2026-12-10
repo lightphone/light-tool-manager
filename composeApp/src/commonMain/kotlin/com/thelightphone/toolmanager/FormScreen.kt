@@ -70,6 +70,7 @@ fun FormScreen(
         TextButton(
             enabled = !isUploading,
             text = spec.buttonText,
+            showProgress = isUploading,
             onClick = onSubmitClick,
         )
         Spacer(Modifier.height(40.dp))

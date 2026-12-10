@@ -53,6 +53,7 @@ fun ConfirmationScreen(
             TextButton(
                 enabled = !actionRunning,
                 text = buttonText,
+                showProgress = actionRunning,
                 onClick = ::runAction,
             )
         }

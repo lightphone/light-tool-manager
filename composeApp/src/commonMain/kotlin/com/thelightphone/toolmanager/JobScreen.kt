@@ -33,6 +33,7 @@ fun JobScreen(
             enabled = !isBusy,
             text = spec.buttonText,
             dashed = false,
+            showProgress = isBusy,
             onClick = onStartClick,
         )
     }
