@@ -28,6 +28,10 @@ Since it is web-based and uses common communication methods, it may work on othe
 
 **See the section below for guides for other platforms that may work with some additional setup.**
 
+## General issues
+
+* Currently, the Live Connection's authentication requires that both the phone and computer have the same sense of what the current time is. If you're repeatedly seeing a "Bad Authentication..." error message, ensure that both devices are set to the same time / time zone.
+
 ## Platform-specific issues
 
 ### macOS 26+
